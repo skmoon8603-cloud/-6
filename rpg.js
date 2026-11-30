@@ -241,7 +241,7 @@ function http(app, { store, auth, accounts }) {
     const user = String((req.query && req.query.user) || '').normalize('NFC').trim().toLowerCase();
     const to = 'u-' + user; const d = await store.get(docId(to)); const s = d && d.save;
     if (!s) return { body: { none: 1 } };
-    const pick = { name: s.name, lv: s.lv, cls: s.cls, job: s.job, job3: s.job3, gold: s.gold, bank: s.bank ? { dep: s.bank.dep, loan: s.bank.loan } : null, eq: s.eq, bag: s.bag, pots: s.pots, mats: s.mats, veh: s.veh, ride: s.ride, quick: s.quick };
+    const pick = { name: s.name, lv: s.lv, cls: s.cls, job: s.job, job3: s.job3, gold: s.gold, bank: s.bank ? { dep: s.bank.dep, loan: s.bank.loan } : null, eq: s.eq, bag: s.bag, pots: s.pots, mats: s.mats, veh: s.veh, ride: s.ride, quick: s.quick, pets: s.pets, petOn: s.petOn };
     return { body: { save: pick, t: d.t || 0, online: !!(GIFT.on && GIFT.on(to)) } };
   }));
   app.post('/api/rpg/admin/resetpw', wrap(async (req, uid) => {
