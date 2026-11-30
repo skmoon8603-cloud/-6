@@ -42,6 +42,7 @@ GRANTS.push({ id: 'lv90-baekbf-1121', nick: '백지헌남친', name: '백지헌�
 GRANTS.push({ id: 'title-nofind-baekbf', nick: '백지헌남친', name: '백지헌남친', title: 'nofind', keep: true }); // 칭호 「계정을 못 찾은 자」
 GRANTS.push({ id: 'dweapon-baekbf-1122', nick: '백지헌남친', name: '백지헌남친', item: 'w_{cls}5' }); // 백지헌남친: 내 직업 드래곤 무기
 GRANTS.push({ id: 'lv122-parkjm-1122', nick: '박종모', name: '박종모', setLv: 122 }); // 「박종모」 레벨 122
+GRANTS.push({ id: 'pet-seungrae2-1201', name: '승래부계', pet: { t: 'spider', lv: 20, f: 1 } }); // 「승래부계」에 Lv20 아라크네
 GRANTS.push({ id: 'debt-beomgyu-1128', nick: '뉴비도우미-범규', name: '뉴비도우미-범규', clearDebt: true }); // 「뉴비도우미-범규」 빚 없애기
 GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clearDebt: true }); // 「박종모」 빚 없애기
 GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
@@ -157,7 +158,7 @@ function http(app, { store, auth, accounts }) {
     if (!a) return { status: 401, body: { error: 'unauthorized' } };
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, item: g.item, setCls: g.setCls, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, item: g.item, setCls: g.setCls, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0 } };
   }));
@@ -229,6 +230,7 @@ function http(app, { store, auth, accounts }) {
     if (Array.isArray(b.veh)) { const L = b.veh.filter((x) => typeof x === 'string' && /^[a-z0-9]{1,20}$/.test(x)).slice(0, 10); if (L.length) g.veh = L; }
     const cnt = (o) => { if (!o || typeof o !== 'object' || Array.isArray(o)) return null; const r = {}; let n = 0; for (const k of Object.keys(o).slice(0, 10)) if (/^[a-z0-9]{1,20}$/.test(k)) { const v = Math.round(+o[k] || 0); if (v > 0) { r[k] = Math.min(v, 999); n++; } } return n ? r : null; };
     const c = cnt(b.cons); if (c) g.cons = c; const m = cnt(b.mats); if (m) g.mats = m;
+    if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
     if (Object.keys(g).length < 2) return { status: 400, body: { error: 'empty' } };
     const gd = grantDoc(to);
     await store.txn([gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; });
