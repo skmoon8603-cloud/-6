@@ -331,6 +331,24 @@ function http(app, { store, auth, accounts }) {
     if (k === 'm' || k === 'p') { const n = Math.round(num(it.n, 1, 1e6)); return n >= 1 ? { k, id, n } : null; }
     return null;
   };
+  // ===== 주간 보스 순위: 가장 빨리 잡은 파티 (이번 주 · 역대) =====
+  const RRK = '__raidrank', rWeek = () => Math.floor((Date.now() + 9 * 3600e3 + 3 * 86400e3) / (7 * 86400e3));
+  app.get('/api/rpg/raidrank', wrap(async () => { const d = (await store.get(RRK)) || {}; const w = rWeek(); return { body: { w, cur: d.w === w ? d.cur || {} : {}, best: d.best || {} } }; }));
+  app.post('/api/rpg/raidrank', wrap(async (req, uid) => {
+    const b = req.body || {}; const boss = b.b === 'tiger' ? 'tiger' : 'raid'; const t = Math.round(num(b.t, 5, 3600) * 10) / 10;
+    const names = (Array.isArray(b.names) ? b.names : []).map(cleanName).filter(Boolean).slice(0, 4).sort();
+    if (!names.length || !(t >= 5)) return { status: 400, body: { error: 'bad' } };
+    if (limited('rr:' + uid, 10, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
+    const key = names.join(','), w = rWeek();
+    await store.txn([RRK], (m) => {
+      const d = m[RRK] || { id: RRK };
+      if (d.w !== w) { d.w = w; d.cur = {}; }
+      d.cur = d.cur || {}; d.best = d.best || {};
+      const add = (L) => { L = Array.isArray(L) ? L : []; const o = L.find((r) => r.k === key); if (o) { if (t < o.t) { o.t = t; o.at = Date.now(); } } else L.push({ k: key, n: names, t, at: Date.now() }); return L.sort((x, y) => x.t - y.t).slice(0, 10); };
+      d.cur[boss] = add(d.cur[boss]); d.best[boss] = add(d.best[boss]); m[RRK] = d;
+    });
+    return { body: { ok: true } };
+  }));
   const aucLoad = async () => { const d = await store.get(AUC); return d && Array.isArray(d.list) ? d.list : []; };
   app.get('/api/rpg/auc', wrap(async () => ({ body: { now: Date.now(), list: await aucLoad() } })));
   app.post('/api/rpg/auc/list', wrap(async (req, uid) => {
