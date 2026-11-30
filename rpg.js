@@ -671,7 +671,7 @@ function attach(io, { auth, accounts, store }) {
       if (T.m.length !== 3) return socket.emit('tr:msg', '레이드는 꼭 3명이서만 들어갈 수 있어요 (지금 ' + T.m.length + '명)');
       const ss = T.m.map((u) => byUid.get(u));
       if (ss.some((q) => !q || q.data.room !== socket.data.room)) return socket.emit('tr:msg', '파티원 3명이 모두 같은 곳(제단지기 근처)에 있어야 해요');
-      const R = { pid, got: new Map(), done: false, tg: !!(q0 && q0.b === 'tiger') };
+      const R = { pid, got: new Map(), done: false, tg: Math.floor((Date.now() + 9 * 3600e3 + 3 * 86400e3) / (7 * 86400e3)) % 2 === 1 }; // 주마다 심연의 군주 ↔ 백호 (클라이언트와 같은 계산)
       raidPend.set(pid, R);
       ss.forEach((q) => q.emit('raid:pw?'));
       setTimeout(() => { if (raidPend.get(pid) === R && !R.done) { raidPend.delete(pid); for (const q of ss) if (q) q.emit('tr:msg', '레이드 준비가 끝나지 않았어요. 다시 시도해 주세요'); } }, 6000);
