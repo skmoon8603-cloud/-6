@@ -273,6 +273,7 @@ function http(app, { store, auth, accounts }) {
   const HOUSE_T = new Set(['tent', 'container', 'cabin', 'small', 'mansion', 'grand']);
   const CROP_T = new Set(['potato', 'carrot', 'tomato', 'corn', 'strawberry', 'watermelon', 'pumpkin', 'goldapple']);
   let homes = { t: 0, data: null };
+  const ANIMAL_T = new Set(['pig', 'cow', 'chicken', 'dog']); // 농장 가축
   app.get('/api/rpg/homes', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -284,7 +285,7 @@ function http(app, { store, auth, accounts }) {
           const h = d.save.home; if (!h || typeof h !== 'object' || !HOUSE_T.has(h.t)) continue;
           if (!d.save.flags || !d.save.flags.homeRef1) continue; // 환불 전(옛 규칙) 집은 주인이 접속하면 사라지므로 빼 둔다
           const farm = Array.isArray(d.save.farm) ? d.save.farm.slice(0, 80).map((f) => (f && CROP_T.has(f.c) ? [f.c, Math.round(num(f.t, 0, 1e14)), f.w === 0 ? 0 : 1] : 0)) : [];
-          out.push({ u: String(d.uid || d.id).slice(0, 40), n: cleanName(d.save.name) || '모험가', t: h.t, x: Math.round(num(h.x, 0, 200000)), y: Math.round(num(h.y, 0, 200000)), f: farm });
+          out.push({ u: String(d.uid || d.id).slice(0, 40), n: cleanName(d.save.name) || '모험가', t: h.t, x: Math.round(num(h.x, 0, 200000)), y: Math.round(num(h.y, 0, 200000)), f: farm, a: d.save.animal && ANIMAL_T.has(d.save.animal.k) ? d.save.animal.k : '' });
         }
         for (const [u, c] of claims) if (Date.now() - c.t < 180000 && !out.some((o) => o.u === u)) out.push({ u, n: c.n, t: 'tent', x: c.x, y: c.y, f: [] });
         homes = { t: Date.now(), data: out };
@@ -600,6 +601,7 @@ function attach(io, { auth, accounts, store }) {
         Math.round(num(d.wl, 0, 20)), // 무기 강화 단계 (5강마다 무기가 커진다)
         socket.data.pk, // PvP 켬
         Array.isArray(d.pt) && d.pt[0] ? [word(d.pt[0]), Math.round(num(d.pt[1], 0, 20)), d.pt[2] ? 1 : 0, Math.round(num(d.pt[3], 0, 200000)), Math.round(num(d.pt[4], 0, 200000))] : 0, // 보스 펫 [종류, 레벨, 탔는지, x, y]
+        d.bg ? 1 : 0, // 우유를 마셔서 커졌는지
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
@@ -662,14 +664,14 @@ function attach(io, { auth, accounts, store }) {
     });
     socket.on('pt:leave', () => ptLeave(uid));
     // ===== 주간 레이드: 파티장이 신청 → 3명 모두 같은 곳에 있는지 확인 → 각자 강함을 받아 보스 세기를 정한다 =====
-    socket.on('raid:ask', () => {
+    socket.on('raid:ask', (q0) => {
       const pid = partyOf(uid), T = pid && parties.get(pid);
       if (!T) return socket.emit('tr:msg', '3명 파티를 먼저 만들어 주세요');
       if (T.lead !== uid) return socket.emit('tr:msg', '파티장만 레이드를 시작할 수 있어요');
       if (T.m.length !== 3) return socket.emit('tr:msg', '레이드는 꼭 3명이서만 들어갈 수 있어요 (지금 ' + T.m.length + '명)');
       const ss = T.m.map((u) => byUid.get(u));
       if (ss.some((q) => !q || q.data.room !== socket.data.room)) return socket.emit('tr:msg', '파티원 3명이 모두 같은 곳(제단지기 근처)에 있어야 해요');
-      const R = { pid, got: new Map(), done: false };
+      const R = { pid, got: new Map(), done: false, tg: !!(q0 && q0.b === 'tiger') };
       raidPend.set(pid, R);
       ss.forEach((q) => q.emit('raid:pw?'));
       setTimeout(() => { if (raidPend.get(pid) === R && !R.done) { raidPend.delete(pid); for (const q of ss) if (q) q.emit('tr:msg', '레이드 준비가 끝나지 않았어요. 다시 시도해 주세요'); } }, 6000);
@@ -684,7 +686,7 @@ function attach(io, { auth, accounts, store }) {
       const list = [...R.got.values()];
       const sumDps = list.reduce((a, c) => a + c.dps, 0), avgHp = list.reduce((a, c) => a + c.hp, 0) / list.length, avgDef = list.reduce((a, c) => a + c.def, 0) / list.length, pw = list.reduce((a, c) => a + c.p, 0);
       // 보통은 못 이기게: 4분(광폭화 전) 동안 예상 피해의 1.3배 체력, 한 대에 체력의 35%쯤 깎는 공격력
-      const k = 'raid' + Math.random().toString(36).slice(2, 8).replace(/[^a-z0-9]/g, 'x');
+      const k = 'raid' + (R.tg ? 'z' : 'a') + Math.random().toString(36).slice(2, 7).replace(/[^a-z0-9]/g, 'x').padEnd(5, '0'); // raidz… = 백호, raida… = 심연의 군주
       const go = { k, p: Math.round(pw), hp: Math.round(sumDps * 240 * 1.3 * 0.25), atk: Math.round((avgHp * 0.35 + avgDef * 0.6) * 0.5), /* 체력 75%↓ · 공격력 50%↓ */ def: Math.round(60 + pw / 400) };
       for (const q of ss) q.emit('raid:go', go);
     });
