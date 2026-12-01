@@ -121,6 +121,10 @@ async function linkByNick(store, nick) {
 }
 
 /** REST + 화면 제공 */
+const GUILD = { by: new Map() }; // uid -> 길드 이름 (머리 위 이름표용)
+const NOTE = { fn: null }; // 길드 소식을 접속 중인 사람에게 (attach 에서 채움)
+const ALERT = { fn: null, add: null }; // 의심 기록이 생기면 접속 중인 관리자에게 바로 알림 (attach 에서 채움)
+const GALLOW = new Map(); // uid -> { g, lv, t } 관리자 지급으로 생긴 골드·레벨 (의심 검사에서 빼 준다)
 const GIFT = { fn: null }; // 관리자 지급을 접속 중인 사람에게 바로 보내기 (attach 에서 채움)
 const TAKE = { fn: null }; // 다른 기기에 '저장하고 멈춰' 보내기 (attach 에서 채움)
 function http(app, { store, auth, accounts }) {
@@ -179,10 +183,125 @@ function http(app, { store, auth, accounts }) {
     // 다른 기기가 더 최근에 저장했으면 거절한다 (예전 데이터가 새 데이터를 덮어쓰지 않게)
     const base = req.body && Number.isFinite(req.body.base) ? req.body.base : null;
     let conflict = false;
-    await store.txn([id], (m) => { const cur = m[id]; if (base != null && cur && cur.t && cur.t !== base) { conflict = true; return; } m[id] = { id, uid, save, t }; });
+    const alerts = [];
+    await store.txn([id], (m) => {
+      const cur = m[id]; if (base != null && cur && cur.t && cur.t !== base) { conflict = true; return; }
+      if (uid !== ADMIN_ID && cur && cur.save && typeof cur.save === 'object') audit(uid, cur.save, save, alerts);
+      m[id] = { id, uid, save, t };
+    });
     if (conflict) return { status: 409, body: { error: 'conflict' } };
+    if (alerts.length) alertAdd(alerts).catch(() => {});
     return { body: { ok: true, t } };
   }));
+
+  // ===== 의심 기록: 저장할 때 이전 저장과 비교해서 말이 안 되게 늘어난 값을 잡는다 =====
+  const ALD = '__alerts', alertLast = new Map();
+  const wealth = (s) => Math.max(0, +s.gold || 0) + Math.max(0, +(s.bank && s.bank.dep) || 0);
+  const petN = (s) => (s.pets && typeof s.pets === 'object' ? Object.values(s.pets).filter((p) => p && +p.lv >= 1).length : 0);
+  function audit(uid, old, save, out) {
+    const A = GALLOW.get(uid); const al = A && Date.now() - A.t < 86400e3 ? A : { g: 0, lv: 0 };
+    const w0 = wealth(old), w1 = wealth(save), gain = w1 - w0 - al.g, nm = cleanName(save.name) || '?';
+    const add = (k, msg) => { const key = uid + ':' + k, l = alertLast.get(key) || 0; if (Date.now() - l < 10 * 60e3) return; alertLast.set(key, Date.now()); out.push({ u: uid, n: nm, k, msg, t: Date.now() }); };
+    if (gain > Math.max(2e10, w0 * 20)) { // 한 번에 200억 이상이면서 20배 넘게 → 되돌린다
+      save.gold = Math.max(0, +old.gold || 0); if (save.bank && typeof save.bank === 'object') save.bank.dep = Math.max(0, +(old.bank && old.bank.dep) || 0);
+      add('goldx', `💰 골드 급증을 되돌림 ${Math.round(w0).toLocaleString()} → ${Math.round(w1).toLocaleString()}G`);
+    } else if (gain > Math.max(3e8, w0 * 2)) add('gold', `💰 골드 급증 ${Math.round(w0).toLocaleString()} → ${Math.round(w1).toLocaleString()}G`);
+    if (A && gain < 0 && al.g > 0) A.g = Math.max(0, A.g + Math.min(0, w1 - w0 - al.g)); else if (A && w1 > w0) A.g = Math.max(0, A.g - (w1 - w0));
+    const l0 = +old.lv || 1, l1 = +save.lv || 1;
+    if (!al.lv && l1 - l0 > 30) add('lv', `⭐ 레벨 급증 Lv${l0} → Lv${l1}`);
+    const p0 = petN(old), p1 = petN(save); if (p1 - p0 > 1) add('pet', `🐾 보스 펫 급증 ${p0} → ${p1}마리`);
+  }
+  async function alertAdd(list) {
+    await store.txn([ALD], (m) => { const d = m[ALD] || { id: ALD, list: [] }; d.list = (d.list || []).concat(list).slice(-200); m[ALD] = d; });
+    if (ALERT.fn) for (const a of list) ALERT.fn(a);
+  }
+  ALERT.add = alertAdd;
+  app.get('/api/rpg/admin/alerts', wrap(async (_req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const d = await store.get(ALD); return { body: { list: ((d && d.list) || []).slice().reverse() } };
+  }));
+  app.post('/api/rpg/admin/alerts/clear', wrap(async (_req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    await store.txn([ALD], (m) => { m[ALD] = { id: ALD, list: [] }; }); return { body: { ok: true } };
+  }));
+
+  // ===== 길드 (최대 10명 · 매일 출석으로 길드 레벨 · 길드 순위) =====
+  const GD = '__guilds', G_MAX = 10, G_LV = 30, gNeed = (lv) => 5 * lv, gDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const gFresh = (d) => { d = d || { id: GD }; d.g = d.g || {}; d.by = d.by || {}; return d; };
+  const gCache = (d) => { GUILD.by = new Map(Object.entries(d.by || {}).filter(([, gid]) => d.g && d.g[gid]).map(([u, gid]) => [u, d.g[gid].n])); };
+  store.get(GD).then((d) => { if (d) gCache(gFresh(d)); }).catch(() => {});
+  const gToday = (g) => { if (g.day !== gDay()) { g.day = gDay(); g.att = []; } return g; };
+  const meOf = async (uid) => { const d = await store.get(docId(uid)); const s = d && d.save; return { n: cleanName(s && s.name) || '모험가', lv: Math.round(num(s && s.lv, 1, 999)) }; };
+  const gView = (g, uid) => { gToday(g); return { id: g.id, n: g.n, lead: g.lead, lv: g.lv, xp: g.xp, need: g.lv >= G_LV ? 0 : gNeed(g.lv), max: G_MAX, m: g.m, att: g.att, req: g.lead === uid ? g.req || [] : [], did: g.att.includes(uid) }; };
+  const gTop = (d) => Object.values(d.g).sort((a, b) => b.lv - a.lv || b.xp - a.xp || b.m.length - a.m.length || a.t - b.t).slice(0, 10).map((g) => ({ n: g.n, lv: g.lv, c: g.m.length }));
+  app.get('/api/rpg/guild', wrap(async (_req, uid) => {
+    const d = gFresh(await store.get(GD)); const gid = d.by[uid], g = gid && d.g[gid];
+    const open = Object.values(d.g).filter((x) => x.m.length < G_MAX && x.id !== gid).sort((a, b) => b.lv - a.lv || b.m.length - a.m.length).slice(0, 20).map((x) => ({ id: x.id, n: x.n, lv: x.lv, c: x.m.length, lead: (x.m.find((q) => q.u === x.lead) || {}).n || '', asked: (x.req || []).some((r) => r.u === uid) }));
+    return { body: { me: g ? gView(g, uid) : null, top: gTop(d), open, uid } };
+  }));
+  const gTx = async (uid, fn) => { let r; await store.txn([GD], (m) => { const d = gFresh(m[GD]); r = fn(d); m[GD] = d; gCache(d); }); return r; };
+  app.post('/api/rpg/guild/make', wrap(async (req, uid) => {
+    const n = cleanName(req.body && req.body.n); if (!n || n.length < 2) return { status: 400, body: { error: '길드 이름은 2~8글자로 지어 주세요' } };
+    if (limited('gm:' + uid, 5, 60000)) return { status: 429, body: { error: '잠시 후 다시 해 주세요' } };
+    const me = await meOf(uid);
+    const r = await gTx(uid, (d) => {
+      if (d.by[uid] && d.g[d.by[uid]]) return { error: '이미 길드에 들어가 있어요' };
+      if (Object.values(d.g).some((g) => g.n.toLowerCase() === n.toLowerCase())) return { error: '같은 이름의 길드가 있어요' };
+      const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      for (const g of Object.values(d.g)) g.req = (g.req || []).filter((q) => q.u !== uid);
+      d.g[id] = { id, n, lead: uid, m: [{ u: uid, n: me.n, lv: me.lv }], lv: 1, xp: 0, day: gDay(), att: [], req: [], t: Date.now() }; d.by[uid] = id; return { ok: true };
+    });
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.post('/api/rpg/guild/ask', wrap(async (req, uid) => {
+    const gid = String((req.body && req.body.id) || ''); const me = await meOf(uid);
+    const r = await gTx(uid, (d) => {
+      const g = d.g[gid]; if (!g) return { error: '길드가 없어요' };
+      if (d.by[uid] && d.g[d.by[uid]]) return { error: '이미 길드에 들어가 있어요' };
+      if (g.m.length >= G_MAX) return { error: '그 길드는 가득 찼어요 (' + G_MAX + '명)' };
+      g.req = (g.req || []).filter((q) => q.u !== uid); g.req.push({ u: uid, n: me.n, lv: me.lv, t: Date.now() }); g.req = g.req.slice(-20); return { ok: true, lead: g.lead };
+    });
+    if (r.ok && r.lead && NOTE.fn) NOTE.fn(r.lead, '🛡 ' + me.n + ' 님이 길드 가입을 신청했어요');
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.post('/api/rpg/guild/ans', wrap(async (req, uid) => {
+    const who = String((req.body && req.body.u) || ''), yes = !!(req.body && req.body.yes);
+    const r = await gTx(uid, (d) => {
+      const g = d.g[d.by[uid]]; if (!g || g.lead !== uid) return { error: '길드장만 할 수 있어요' };
+      const q = (g.req || []).find((x) => x.u === who); g.req = (g.req || []).filter((x) => x.u !== who); if (!q || !yes) return { ok: true };
+      if (d.by[who] && d.g[d.by[who]]) return { error: '그 사람은 이미 다른 길드에 들어갔어요' };
+      if (g.m.length >= G_MAX) return { error: '길드가 가득 찼어요 (' + G_MAX + '명)' };
+      for (const x of Object.values(d.g)) x.req = (x.req || []).filter((z) => z.u !== who);
+      g.m.push({ u: who, n: q.n, lv: q.lv }); d.by[who] = g.id; return { ok: true, n: g.n };
+    });
+    if (r.ok && r.n && NOTE.fn) NOTE.fn(who, '🛡 길드 「' + r.n + '」에 들어갔어요!');
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.post('/api/rpg/guild/leave', wrap(async (req, uid) => {
+    const kick = String((req.body && req.body.kick) || '');
+    const r = await gTx(uid, (d) => {
+      const g = d.g[d.by[uid]]; if (!g) return { error: '길드에 들어가 있지 않아요' };
+      const out = kick || uid; if (kick && (g.lead !== uid || kick === uid)) return { error: '길드장만 내보낼 수 있어요' };
+      if (!g.m.some((x) => x.u === out)) return { error: '길드원이 아니에요' };
+      g.m = g.m.filter((x) => x.u !== out); delete d.by[out];
+      if (!g.m.length) { delete d.g[g.id]; return { ok: true, gone: 1 }; }
+      if (g.lead === out) g.lead = g.m[0].u; return { ok: true };
+    });
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.post('/api/rpg/guild/att', wrap(async (_req, uid) => {
+    const me = await meOf(uid);
+    const r = await gTx(uid, (d) => {
+      const g = d.g[d.by[uid]]; if (!g) return { error: '길드에 들어가 있지 않아요' };
+      gToday(g); const mm = g.m.find((x) => x.u === uid); if (mm) { mm.n = me.n; mm.lv = me.lv; }
+      if (g.att.includes(uid)) return { error: '오늘은 이미 출석했어요' };
+      g.att.push(uid); const lv0 = g.lv; let xp = 1; if (g.att.length === g.m.length && g.m.length >= 3) xp += 2; // 3명 이상 전원 출석 보너스
+      if (g.lv < G_LV) { g.xp += xp; while (g.lv < G_LV && g.xp >= gNeed(g.lv)) { g.xp -= gNeed(g.lv); g.lv++; } if (g.lv >= G_LV) g.xp = 0; }
+      return { ok: true, lv: g.lv, up: g.lv > lv0, xp, all: xp > 1 };
+    });
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.get('/api/rpg/guildrank', wrap(async () => ({ body: { top: gTop(gFresh(await store.get(GD))) } })));
 
   // 본인 계정 삭제 (게임 안: 로그인된 상태 + 비밀번호 / 웹: 아이디 + 비밀번호)
   const wipe = async (id) => { try { await store.remove(docId(id)); await store.remove('__hor:' + id); } catch (e) { console.error('[rpg] 저장 삭제 실패', e.message); } }; // 공포게임 저장도 같이 지운다
@@ -232,6 +351,7 @@ function http(app, { store, auth, accounts }) {
     const c = cnt(b.cons); if (c) g.cons = c; const m = cnt(b.mats); if (m) g.mats = m;
     if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
     if (Object.keys(g).length < 2) return { status: 400, body: { error: 'empty' } };
+    { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 200; A.t = Date.now(); GALLOW.set(to, A); }
     const gd = grantDoc(to);
     await store.txn([gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; });
     const live = GIFT.fn ? GIFT.fn(to, g) : 0;
@@ -527,6 +647,8 @@ function attach(io, { auth, accounts, store }) {
   const byUid = new Map(); // uid -> socket
   const TODAY = { day: '', m: new Map() }; // 오늘(한국 시간) 접속한 계정 uid -> 닉네임
   GIFT.on = (uid) => byUid.has(uid);
+  NOTE.fn = (uid, msg) => { const o = byUid.get(uid); if (o) o.emit('g:note', msg); };
+  ALERT.fn = (a) => { const o = byUid.get(ADMIN_ID); if (o) o.emit('adm:alert', a); };
   GIFT.fn = (uid, g) => { const o = byUid.get(uid); if (!o) return 0; o.emit('gift', g); return 1; };
   TAKE.fn = (uid) => { const o = byUid.get(uid); if (!o) return 0; o.emit('takeover'); return 1; };
   const duels = new Map(); let pend = []; let lobbies = []; // 결투 신청 · 1:다수 결투 대기실
@@ -622,6 +744,7 @@ function attach(io, { auth, accounts, store }) {
         socket.data.pk, // PvP 켬
         Array.isArray(d.pt) && d.pt[0] ? [word(d.pt[0]), Math.round(num(d.pt[1], 0, 20)), d.pt[2] ? 1 : 0, Math.round(num(d.pt[3], 0, 200000)), Math.round(num(d.pt[4], 0, 200000))] : 0, // 보스 펫 [종류, 레벨, 탔는지, x, y]
         d.bg ? 1 : 0, // 우유를 마셔서 커졌는지
+        GUILD.by.get(uid) || '', // 길드 이름
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
@@ -711,6 +834,16 @@ function attach(io, { auth, accounts, store }) {
       for (const q of ss) q.emit('raid:go', go);
     });
     // 거래
+    const offerOk = (sv, o) => {
+      if (!sv || typeof sv !== 'object') return false;
+      const N = (v) => Math.max(0, Math.floor(+v || 0));
+      if (N(o.g) > N(sv.gold)) return false;
+      const bag = Array.isArray(sv.bag) ? sv.bag : [];
+      for (const r of Array.isArray(o.it) ? o.it : []) { if (!Array.isArray(r)) return false; const have = bag.filter((e) => e && e.id === r[0] && N(e.plus) === N(r[1])).length; if (N(r[2]) > have) return false; }
+      for (const [k, v] of Object.entries(o.m || {})) if (N(v) > N(sv.mats && sv.mats[k])) return false;
+      for (const [k, v] of Object.entries(o.c || {})) if (N(v) > N(sv.pots && sv.pots[k])) return false;
+      return true;
+    };
     const tOther = (T) => (T.a === uid ? T.b : T.a);
     const tEnd = (id, msg) => { const T = trades.get(id); if (!T) return; if (T.timer) clearTimeout(T.timer); trades.delete(id); for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:end', { id, msg: u === uid ? '' : msg }); } };
     socket.data.endTrades = (msg) => { for (const [id, T] of trades) if (T.a === uid || T.b === uid) tEnd(id, msg); };
@@ -742,7 +875,15 @@ function attach(io, { auth, accounts, store }) {
       if (d.on) T.lk.add(uid); else T.lk.delete(uid);
       if (T.timer && T.lk.size < 2) { clearTimeout(T.timer); T.timer = null; }
       if (T.lk.size === 2 && !T.timer) {
-        T.timer = setTimeout(() => { if (trades.get(id) !== T || T.lk.size < 2) return; trades.delete(id); for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:done', { id, give: T.off[u] || {}, get: T.off[u === T.a ? T.b : T.a] || {} }); } }, 5000);
+        T.timer = setTimeout(async () => {
+          if (trades.get(id) !== T || T.lk.size < 2) return;
+          // 서버 확인: 올린 골드·물건이 마지막 저장에 정말 있는지 본다
+          let bad = '';
+          try { for (const u of [T.a, T.b]) { const d = await store.get(docId(u)); if (!offerOk(d && d.save, T.off[u] || {})) { bad = u; break; } } } catch (e) { bad = ''; }
+          if (trades.get(id) !== T || T.lk.size < 2) return;
+          if (bad) { const q = byUid.get(bad); const nm = (q && q.data.p && q.data.p[1]) || bad; tEnd(id, '거래를 멈췄어요: 상대가 올린 물건이 실제로 가진 것과 달라요'); if (q) q.emit('tr:msg', '올린 물건이 저장된 것과 달라요. 잠시 뒤 다시 시도해 주세요'); if (ALERT.add) ALERT.add([{ u: bad, n: nm, k: 'trade', msg: '🤝 가진 것보다 많이 올린 거래를 막음', t: Date.now() }]).catch(() => {}); return; }
+          trades.delete(id); for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:done', { id, give: T.off[u] || {}, get: T.off[u === T.a ? T.b : T.a] || {} }); }
+        }, 5000);
         for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:st', { id, lk: [...T.lk], at: Date.now() + 5000 }); }
         return;
       }
