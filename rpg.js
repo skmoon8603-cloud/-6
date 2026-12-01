@@ -232,8 +232,13 @@ function http(app, { store, auth, accounts }) {
   store.get(GD).then((d) => { if (d) gCache(gFresh(d)); }).catch(() => {});
   const gToday = (g) => { if (g.day !== gDay()) { g.day = gDay(); g.att = []; } return g; };
   const meOf = async (uid) => { const d = await store.get(docId(uid)); const s = d && d.save; return { n: cleanName(s && s.name) || '모험가', lv: Math.round(num(s && s.lv, 1, 999)) }; };
-  const gView = (g, uid) => { gToday(g); return { id: g.id, n: g.n, lead: g.lead, lv: g.lv, xp: g.xp, need: g.lv >= G_LV ? 0 : gNeed(g.lv), max: G_MAX, m: g.m, att: g.att, req: g.lead === uid ? g.req || [] : [], did: g.att.includes(uid) }; };
-  const gTop = (d) => Object.values(d.g).sort((a, b) => b.lv - a.lv || b.xp - a.xp || b.m.length - a.m.length || a.t - b.t).slice(0, 10).map((g) => ({ n: g.n, lv: g.lv, c: g.m.length }));
+  // 길드 퀘스트: 길드원 모두가 같은 진행도를 함께 채운다 (누가 하다 나가도 다른 사람이 이어서) · 깨면 길드 포인트
+  const GQ = [['kill', 300, 10, '몬스터 300마리 잡기'], ['fish', 30, 10, '물고기 30마리 낚기'], ['boss', 5, 20, '보스 5번 잡기'], ['harv', 40, 10, '작물 40칸 수확하기'], ['daily', 10, 15, '일일 의뢰 10번 끝내기'], ['kill', 800, 25, '몬스터 800마리 잡기'], ['boss', 12, 40, '보스 12번 잡기']];
+  const GQ_DAY = 3, GQ_CAP = { kill: 120, boss: 3, fish: 5, harv: 30, daily: 3 };
+  const gQuest = (g) => { if (!g.q) g.q = { i: 0, c: 0, by: {} }; if (g.qday !== gDay()) { g.qday = gDay(); g.qn = 0; } g.gp = g.gp || 0; return g.q; };
+  const gqView = (g) => { const q = gQuest(g), Q = GQ[q.i % GQ.length]; return { k: Q[0], n: Q[1], gp: Q[2], t: Q[3], c: q.c, by: q.by, left: GQ_DAY - g.qn }; };
+  const gView = (g, uid) => { gToday(g); gQuest(g); return { id: g.id, n: g.n, lead: g.lead, lv: g.lv, xp: g.xp, gp: g.gp, need: g.lv >= G_LV ? 0 : gNeed(g.lv), max: G_MAX, m: g.m, att: g.att, req: g.lead === uid ? g.req || [] : [], did: g.att.includes(uid), q: gqView(g) }; };
+  const gTop = (d) => Object.values(d.g).sort((a, b) => b.lv - a.lv || (b.gp || 0) - (a.gp || 0) || b.xp - a.xp || b.m.length - a.m.length || a.t - b.t).slice(0, 10).map((g) => ({ n: g.n, lv: g.lv, c: g.m.length, gp: g.gp || 0 }));
   app.get('/api/rpg/guild', wrap(async (_req, uid) => {
     const d = gFresh(await store.get(GD)); const gid = d.by[uid], g = gid && d.g[gid];
     const open = Object.values(d.g).filter((x) => x.m.length < G_MAX && x.id !== gid).sort((a, b) => b.lv - a.lv || b.m.length - a.m.length).slice(0, 20).map((x) => ({ id: x.id, n: x.n, lv: x.lv, c: x.m.length, lead: (x.m.find((q) => q.u === x.lead) || {}).n || '', asked: (x.req || []).some((r) => r.u === uid) }));
@@ -299,6 +304,21 @@ function http(app, { store, auth, accounts }) {
       if (g.lv < G_LV) { g.xp += xp; while (g.lv < G_LV && g.xp >= gNeed(g.lv)) { g.xp -= gNeed(g.lv); g.lv++; } if (g.lv >= G_LV) g.xp = 0; }
       return { ok: true, lv: g.lv, up: g.lv > lv0, xp, all: xp > 1 };
     });
+    return r.error ? { status: 400, body: r } : { body: r };
+  }));
+  app.post('/api/rpg/guild/q', wrap(async (req, uid) => {
+    const a = (req.body && req.body.a) || {}; if (typeof a !== 'object') return { status: 400, body: { error: 'bad' } };
+    if (limited('gq:' + uid, 12, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
+    let done = null;
+    const r = await gTx(uid, (d) => {
+      const g = d.g[d.by[uid]]; if (!g) return { error: '길드에 들어가 있지 않아요' };
+      const q = gQuest(g), Q = GQ[q.i % GQ.length]; if (g.qn >= GQ_DAY) return { ok: true, q: gqView(g) };
+      const n = Math.max(0, Math.min(GQ_CAP[Q[0]] || 0, Math.floor(+a[Q[0]] || 0))); if (!n) return { ok: true, q: gqView(g) };
+      q.c = Math.min(Q[1], q.c + n); q.by[uid] = (q.by[uid] || 0) + n;
+      if (q.c >= Q[1]) { g.gp += Q[2]; g.qn++; done = { t: Q[3], gp: Q[2], m: g.m.map((x) => x.u), left: GQ_DAY - g.qn }; g.q = { i: q.i + 1, c: 0, by: {} }; }
+      return { ok: true, q: gqView(g), done: done ? { t: done.t, gp: done.gp } : null };
+    });
+    if (done && NOTE.fn) for (const u of done.m) NOTE.fn(u, '🛡 길드 퀘스트 「' + done.t + '」 완료! 길드 포인트 +' + done.gp);
     return r.error ? { status: 400, body: r } : { body: r };
   }));
   app.get('/api/rpg/guildrank', wrap(async () => ({ body: { top: gTop(gFresh(await store.get(GD))) } })));
