@@ -866,6 +866,9 @@ function attach(io, { auth, accounts, store }) {
       for (const r of Array.isArray(o.it) ? o.it : []) { if (!Array.isArray(r)) return false; const have = bag.filter((e) => e && e.id === r[0] && N(e.plus) === N(r[1])).length; if (N(r[2]) > have) return false; }
       for (const [k, v] of Object.entries(o.m || {})) if (N(v) > N(sv.mats && sv.mats[k])) return false;
       for (const [k, v] of Object.entries(o.c || {})) if (N(v) > N(sv.pots && sv.pots[k])) return false;
+      // 보스알: 아직 사용하지 않은 알만 (lv<1, 사용 표시 없음, 먹이 0)
+      const pets = sv.pets && typeof sv.pets === 'object' ? sv.pets : {};
+      for (const [t, v] of Object.entries(o.pe || {})) { const free = Object.entries(pets).filter(([k, p]) => String(k).split('#')[0] === t && p && N(p.lv) < 1 && !p.u && !(+p.xp > 0)).length; if (N(v) > free) return false; }
       return true;
     };
     const tOther = (T) => (T.a === uid ? T.b : T.a);
