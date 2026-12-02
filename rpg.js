@@ -877,6 +877,8 @@ function attach(io, { auth, accounts, store }) {
     socket.on('tr:req', (d) => {
       const t = byUid.get(String((d && d.to) || ''));
       if (!t || t === socket || t.data.room !== socket.data.room) return socket.emit('tr:msg', '상대가 근처에 없어요');
+      // 대답 없이 30초 넘게 남아 있는 신청은 지운다 (남아 있으면 '이미 거래 중'으로 막힌다)
+      for (const [id0, T] of [...trades]) if (!T.ok && Date.now() - T.t > 30000) { trades.delete(id0); const q = byUid.get(T.a); if (q) q.emit('tr:end', { id: id0, msg: '' }); }
       for (const T of trades.values()) if ([T.a, T.b].includes(uid) || [T.a, T.b].includes(t.data.uid)) return socket.emit('tr:msg', '이미 거래 중이에요');
       { const la = socket.data.p && socket.data.p[5], lb = t.data.p && t.data.p[5]; if (la && lb && Math.abs(la - lb) >= 60) return socket.emit('tr:msg', '레벨 차이가 60 이상이면 거래할 수 없어요'); }
       const id = Math.random().toString(36).slice(2, 9);
@@ -885,7 +887,8 @@ function attach(io, { auth, accounts, store }) {
       socket.emit('tr:msg', '거래를 신청했어요. 상대의 대답을 기다리는 중…');
     });
     socket.on('tr:ans', (d) => {
-      const id = String((d && d.id) || ''), T = trades.get(id); if (!T || T.b !== uid || T.ok) return;
+      const id = String((d && d.id) || ''), T = trades.get(id); if (!T || T.b !== uid || T.ok) { if (d && d.yes) socket.emit('tr:msg', '그 거래 신청은 이미 끝났어요. 다시 신청해 달라고 해 주세요'); return; }
+      if (!byUid.get(T.a) || byUid.get(T.a).data.room !== socket.data.room) { tEnd(id, ''); return socket.emit('tr:msg', '상대가 근처에 없어서 거래를 열 수 없어요'); }
       if (!d.yes) return tEnd(id, '상대가 거래를 거절했어요');
       T.ok = true;
       for (const u of [T.a, T.b]) { const q = byUid.get(u), o = byUid.get(u === T.a ? T.b : T.a); if (q) q.emit('tr:open', { id, op: (o && o.data.p && o.data.p[1]) || '?' }); }
