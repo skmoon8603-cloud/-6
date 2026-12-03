@@ -722,6 +722,8 @@ function attach(io, { auth, accounts, store }) {
     { const day = kstDay(); if (TODAY.day !== day) { TODAY.day = day; TODAY.m.clear(); } TODAY.m.set(uid, socket.data.nick || ''); }
     socket.data.p = null; socket.data.map = ''; socket.data.room = '';
     { const c = chCount(); let ch = 0; for (let i = 2; i <= CH_N; i++) if (c[i] < CH_MAX) { ch = i; break; } // 1번 서버는 비밀번호가 있어야 들어간다
+      { const A = socket.handshake.auth || {}, w = Math.floor(+A.ch); // 서버를 옮기고 새로고침했으면 그 서버로 바로 들어간다
+        if (w >= 1 && w <= CH_N && c[w] < CH_MAX && (w !== 1 || String(A.pw || '') === CH1_PW)) ch = w; }
       if (!ch) { socket.emit('full'); setTimeout(() => socket.disconnect(true), 300); return; }
       socket.data.ch = ch; socket.emit('ch', { ch, n: CH_N, max: CH_MAX }); socket.emit('n', chCount()[ch]); }
     // 채널 목록 · 채널 옮기기
@@ -879,7 +881,13 @@ function attach(io, { auth, accounts, store }) {
       if (!t || t === socket || t.data.room !== socket.data.room) return socket.emit('tr:msg', '상대가 근처에 없어요');
       // 대답 없이 30초 넘게 남아 있는 신청은 지운다 (남아 있으면 '이미 거래 중'으로 막힌다)
       for (const [id0, T] of [...trades]) if (!T.ok && Date.now() - T.t > 30000) { trades.delete(id0); const q = byUid.get(T.a); if (q) q.emit('tr:end', { id: id0, msg: '' }); }
-      for (const T of trades.values()) if ([T.a, T.b].includes(uid) || [T.a, T.b].includes(t.data.uid)) return socket.emit('tr:msg', '이미 거래 중이에요');
+      // 새로 신청하면 내 예전 거래는 끝낸다. 상대의 거래가 3분 넘게 멈춰 있거나 그 거래 상대가 접속해 있지 않으면 그것도 끝낸다
+      for (const [id0, T] of [...trades]) {
+        const mine = T.a === uid || T.b === uid, theirs = T.a === t.data.uid || T.b === t.data.uid; if (!mine && !theirs) continue;
+        const gone = !byUid.get(T.a) || !byUid.get(T.b), stale = Date.now() - (T.t || 0) > 180000;
+        if (mine || gone || stale) { tEnd(id0, '거래가 끝났어요'); continue; }
+        return socket.emit('tr:msg', '상대가 다른 사람과 거래 중이에요. 잠시 뒤에 다시 신청해 주세요');
+      }
       { const la = socket.data.p && socket.data.p[5], lb = t.data.p && t.data.p[5]; if (la && lb && Math.abs(la - lb) >= 60) return socket.emit('tr:msg', '레벨 차이가 60 이상이면 거래할 수 없어요'); }
       const id = Math.random().toString(36).slice(2, 9);
       trades.set(id, { a: uid, b: t.data.uid, off: {}, lk: new Set(), ok: false, t: Date.now() });
@@ -890,19 +898,19 @@ function attach(io, { auth, accounts, store }) {
       const id = String((d && d.id) || ''), T = trades.get(id); if (!T || T.b !== uid || T.ok) { if (d && d.yes) socket.emit('tr:msg', '그 거래 신청은 이미 끝났어요. 다시 신청해 달라고 해 주세요'); return; }
       if (!byUid.get(T.a) || byUid.get(T.a).data.room !== socket.data.room) { tEnd(id, ''); return socket.emit('tr:msg', '상대가 근처에 없어서 거래를 열 수 없어요'); }
       if (!d.yes) return tEnd(id, '상대가 거래를 거절했어요');
-      T.ok = true;
+      T.ok = true; T.t = Date.now();
       for (const u of [T.a, T.b]) { const q = byUid.get(u), o = byUid.get(u === T.a ? T.b : T.a); if (q) q.emit('tr:open', { id, op: (o && o.data.p && o.data.p[1]) || '?' }); }
     });
     socket.on('tr:offer', (d) => {
       const id = String((d && d.id) || ''), T = trades.get(id); if (!T || !T.ok || (T.a !== uid && T.b !== uid)) return;
       const o = d.offer; try { if (!o || typeof o !== 'object' || JSON.stringify(o).length > 4000) return; } catch (e) { return; }
-      T.off[uid] = o; T.lk.clear(); if (T.timer) { clearTimeout(T.timer); T.timer = null; }
+      T.off[uid] = o; T.lk.clear(); T.t = Date.now(); if (T.timer) { clearTimeout(T.timer); T.timer = null; }
       const other = byUid.get(tOther(T)); if (other) other.emit('tr:offer', { id, offer: o });
       for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:st', { id, lk: [] }); }
     });
     socket.on('tr:lock', (d) => {
       const id = String((d && d.id) || ''), T = trades.get(id); if (!T || !T.ok || (T.a !== uid && T.b !== uid)) return;
-      if (d.on) T.lk.add(uid); else T.lk.delete(uid);
+      T.t = Date.now(); if (d.on) T.lk.add(uid); else T.lk.delete(uid);
       if (T.timer && T.lk.size < 2) { clearTimeout(T.timer); T.timer = null; }
       if (T.lk.size === 2 && !T.timer) {
         T.timer = setTimeout(async () => {
