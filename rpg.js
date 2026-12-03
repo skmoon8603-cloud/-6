@@ -694,10 +694,13 @@ function attach(io, { auth, accounts, store }) {
   const bossDead = new Map(); // map -> 보스가 쓰러진 시각 (다시 나타나기까지 10초)
   const bd = (m) => (bossDead.has(m) ? Date.now() - bossDead.get(m) : null);
   const hostOk = (m) => { const s = byUid.get(hosts.get(m)); return !!(s && s.data.room === m); };
-  const pickHost = (m) => {
-    if (hostOk(m) && !byUid.get(hosts.get(m)).data.idle) return;
+  const pickHost = (m, force) => {
     const cur = hosts.get(m), list = [...byUid.values()].filter((s) => s.data.room === m);
-    const next = list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
+    const vmax = list.reduce((a, s) => (String(s.data.v || '') > a ? String(s.data.v || '') : a), '');
+    // 방장은 최신 버전 게임을 쓰는 사람 중에서 고른다 (옛날 화면이 방장이면 새 몬스터가 사라진다)
+    if (!force && hostOk(m) && !byUid.get(cur).data.idle && String(byUid.get(cur).data.v || '') >= vmax) return;
+    const fresh = list.filter((s) => String(s.data.v || '') === vmax);
+    const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
     if (!next || next.data.uid === cur) return;
     const old = byUid.get(cur); if (old && old.data.room === m) old.emit('host', { m: baseOf(m), h: 0 });
     hosts.set(m, next.data.uid); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m) });
@@ -716,6 +719,7 @@ function attach(io, { auth, accounts, store }) {
   });
   ns.on('connection', (socket) => {
     const uid = socket.data.uid;
+    socket.data.v = String((socket.handshake.auth && socket.handshake.auth.v) || '').slice(0, 20);
     const old = byUid.get(uid);
     if (old && old !== socket) { old.emit('kicked'); old.disconnect(true); } // 같은 계정은 한 곳에서만
     byUid.set(uid, socket);
@@ -774,6 +778,10 @@ function attach(io, { auth, accounts, store }) {
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
+    });
+    socket.on('cerr', (d) => { // 게임 화면에서 난 오류를 관리자 알림에 남긴다 (버그 찾기용)
+      const k = 'cerr:' + uid, l = alertLast.get(k) || 0; if (Date.now() - l < 60e3) return; alertLast.set(k, Date.now());
+      const msg = String((d && d.m) || '').slice(0, 300); if (!msg) return; alertAdd([{ u: uid, n: socket.data.nick || '?', k: 'err', msg: '🐞 ' + msg + ' (v' + socket.data.v + ')', t: Date.now() }]).catch(() => {});
     });
     socket.on('idle', (v) => { socket.data.idle = !!v; if (socket.data.room) pickHost(socket.data.room); }); // 다른 창을 보는 중
     // 실시간 음성: 같은 맵에서 음성을 켠 사람끼리 연결 신호를 중계한다
@@ -1095,8 +1103,9 @@ function attach(io, { auth, accounts, store }) {
     socket.on('admin:spawn', (d) => { // 관리자: /드래곤 — 지금 있는 맵의 방장에게 드래곤을 소환하게 한다
       const NM = { dragon: '🐉 관리자가 화염 드래곤을 소환했다!!', titan: '🗿 관리자가 태고의 골렘을 시험 소환했다!!', fallen: '🪽 관리자가 타락천사를 시험 소환했다!!' };
       if (uid !== ADMIN_ID || !d || !NM[d.t]) return; const m = socket.data.room; if (!m) return;
+      if (!socket.data.idle) pickHost(m, uid); // 관리자가 소환하면 관리자가 방장이 되어 그 몬스터를 직접 맡는다
       const h = byUid.get(hosts.get(m)); const tgt = h && h.data.room === m ? h : socket;
-      tgt.emit('admin:spawn', { t: d.t, m: baseOf(m), x: Math.round(num(d.x, 0, 200000)), y: Math.round(num(d.y, 0, 200000)) });
+      setTimeout(() => tgt.emit('admin:spawn', { t: d.t, m: baseOf(m), x: Math.round(num(d.x, 0, 200000)), y: Math.round(num(d.y, 0, 200000)) }), 400);
       ns.to('m:' + m).emit('tr:msg', NM[d.t]);
     });
     socket.on('evt:admin', (d) => { if (uid !== ADMIN_ID) return; const ch = socket.data.ch; if (d === 'start' && !evtOf(ch).on) evtStart(ch); if (d === 'stop') evtEnd(ch, false); }); // 관리자 테스트용
