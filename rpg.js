@@ -938,7 +938,7 @@ function attach(io, { auth, accounts, store }) {
     socket.on('tr:cancel', (d) => tEnd(String((d && d.id) || ''), '상대가 거래를 취소했어요'));
     const amHost = () => !!socket.data.room && hosts.get(socket.data.room) === uid;
     let evN = 0, evT = 0;
-    const flood = () => { const now = Date.now(); if (now - evT > 1000) { evT = now; evN = 0; } return ++evN > 300; };
+    const flood = () => { const now = Date.now(); if (now - evT > 1000) { evT = now; evN = 0; } return ++evN > 600; };
     // 방장 → 같은 맵 사람들: 몬스터 상태
     socket.on('es', (l) => {
       if (!amHost() || !l || flood()) return;
