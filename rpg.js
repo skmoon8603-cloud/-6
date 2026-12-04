@@ -423,6 +423,26 @@ function http(app, { store, auth, accounts }) {
     await logoutAll(uid, false);
     return { body: { ok: true, token: auth.signSession(uid) } };
   }));
+  // 관리자: 특정 집(예: 대저택)을 가진 사람의 골드·은행·집·탈것 몰수 (되돌릴 수 있게 '__seize'에 백업)
+  app.post('/api/rpg/admin/seize', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const hf = word(String((req.body && req.body.home) || '')); if (!hf) return { status: 400, body: { error: 'bad_home' } };
+    const ids = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.uid !== ADMIN_ID && d.save && d.save.homes && typeof d.save.homes === 'object' && d.save.homes[hf]).map((d) => d.id);
+    const done = [], SZ = '__seize', now = Date.now();
+    for (const id of ids) {
+      await store.txn([id, SZ], (m) => {
+        const d = m[id]; if (!d || !d.save || !d.save.homes || !d.save.homes[hf]) return;
+        const S = d.save, bk = m[SZ] || { id: SZ, list: [] };
+        bk.list.push({ at: now, uid: d.uid, name: S.name, gold: S.gold, bank: S.bank, homes: S.homes, home: S.home, land: S.land, farm: S.farm, veh: S.veh, ride: S.ride }); if (bk.list.length > 500) bk.list.shift(); m[SZ] = bk;
+        S.gold = 0; S.bank = { dep: 0, loan: 0, t: now }; S.homes = {}; S.home = null; S.veh = []; S.ride = ''; S.rideOn = null;
+        d.t = now; d.sid = 'seize'; // 켜져 있는 기기의 옛 저장이 덮어쓰지 못하게 (다음 저장은 충돌로 멈춤)
+        done.push(S.name || d.uid);
+      });
+      const u = id.slice(6); claims.delete(u); if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === u) s2.disconnect(true); } catch (e) {}
+    }
+    homes.data = null;
+    return { body: { ok: true, n: done.length, names: done } };
+  }));
   app.post('/api/rpg/admin/logoutall', wrap(async (req, uid) => {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const user = String((req.body && req.body.user) || '').normalize('NFC').trim().toLowerCase();
