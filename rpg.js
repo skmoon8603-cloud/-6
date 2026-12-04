@@ -405,12 +405,24 @@ function http(app, { store, auth, accounts }) {
   // ===== 강제 로그아웃 (모든 기기) =====
   const RVD = '__revoke';
   store.get(RVD).then((d) => { for (const [u, t] of Object.entries((d && d.m) || {})) auth.setRevoked(u, t); }).catch(() => {});
-  const logoutAll = async (id) => {
-    const t = Date.now(); auth.setRevoked(id, t);
+  const logoutAll = async (id, kick = true) => {
+    const t = Date.now() - 1; auth.setRevoked(id, t);
     await store.txn([RVD], (m) => { const d = m[RVD] || { id: RVD, m: {} }; d.m = d.m || {}; d.m[id] = t; m[RVD] = d; });
     const io = RPGX.io;
-    try { if (io) for (const ns of [io.of('/'), io.of('/rpg'), io.of('/horror')]) for (const s of ns.sockets.values()) if (s.data && s.data.uid === id) { s.emit('auth:revoked'); s.disconnect(true); } } catch (e) {}
+    try { if (io && kick) for (const ns of [io.of('/'), io.of('/rpg'), io.of('/horror')]) for (const s of ns.sockets.values()) if (s.data && s.data.uid === id) { s.emit('auth:revoked'); s.disconnect(true); } } catch (e) {}
   };
+  // 내 비번 바꾸기: 지금 비번을 확인하고, 다른 기기는 모두 로그아웃 (이 기기는 새 로그인으로 이어서)
+  app.post('/api/rpg/chpw', wrap(async (req, uid) => {
+    if (limited('cp:' + uid, 5, 600000)) return { status: 429, body: { error: 'too_many' } };
+    const o = String((req.body && req.body.old) || ''), n = String((req.body && req.body.pw) || '');
+    const a = await accounts.raw(uid); if (!a) return { status: 400, body: { error: 'no_account' } };
+    if (!a.pw) return { status: 400, body: { error: 'no_pw' } };
+    if (n.length < 6 || n.length > 64) return { status: 400, body: { error: 'bad_password' } };
+    const chk = await accounts.signin(uid.replace(/^u-/, ''), o); if (!chk || chk.error) return { status: 400, body: { error: 'wrong' } };
+    const r = await accounts.adminSetPw(uid, n); if (r.error) return { status: 400, body: r };
+    await logoutAll(uid, false);
+    return { body: { ok: true, token: auth.signSession(uid) } };
+  }));
   app.post('/api/rpg/admin/logoutall', wrap(async (req, uid) => {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const user = String((req.body && req.body.user) || '').normalize('NFC').trim().toLowerCase();
