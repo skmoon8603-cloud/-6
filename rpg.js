@@ -848,6 +848,7 @@ function attach(io, { auth, accounts, store }) {
         Array.isArray(d.pt) && d.pt[0] ? [word(d.pt[0]), Math.round(num(d.pt[1], 0, 20)), d.pt[2] ? 1 : 0, Math.round(num(d.pt[3], 0, 200000)), Math.round(num(d.pt[4], 0, 200000))] : 0, // 보스 펫 [종류, 레벨, 탔는지, x, y]
         d.bg ? 1 : 0, // 우유를 마셔서 커졌는지
         GUILD.by.get(uid) || '', // 길드 이름
+        Math.round(num(d.rl, 0, 1000)), // 구르기 횟수 (바뀌면 다른 사람 화면에서 한 바퀴 구른다)
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
