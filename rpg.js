@@ -229,9 +229,10 @@ function http(app, { store, auth, accounts }) {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const rows = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save && typeof d.save === 'object').map((d) => {
       const S = d.save, B = S.bank && typeof S.bank === 'object' ? S.bank : {}; const gold = Math.round(num(S.gold, 0, 1e13)), dep = Math.round(num(B.dep, 0, 1e13)), loan = Math.round(num(B.loan, 0, 1e13));
-      return { uid: d.uid, name: cleanName(S.name) || '모험가', lv: Math.round(num(S.lv, 1, 999)), gold, dep, loan, tot: gold + dep, t: d.t || 0 }; }).sort((a, b) => b.tot - a.tot);
-    const top = rows.slice(0, 300);
-    for (const r of top) { const a = await accounts.get(r.uid); r.nick = a ? a.nick : ''; }
+      const homes = S.homes && typeof S.homes === 'object' ? Object.keys(S.homes).slice(0, 20).map(word) : [], veh = Array.isArray(S.veh) ? S.veh.slice(0, 20).map(word) : [];
+      return { uid: d.uid, name: cleanName(S.name) || '모험가', lv: Math.round(num(S.lv, 1, 999)), gold, dep, loan, homes, land: Math.round(num(S.land, 0, 99)), veh, tot: gold + dep }; });
+    const top = rows.sort((a, b) => b.tot - a.tot).slice(0, 400);
+    await Promise.all(top.map(async (r) => { try { const a = await accounts.get(r.uid); r.nick = a ? a.nick : ''; } catch (e) { r.nick = ''; } }));
     return { body: { list: top, total: rows.length, sum: rows.reduce((x, r) => x + r.tot, 0) } };
   }));
   app.post('/api/rpg/admin/alerts/clear', wrap(async (_req, uid) => {
