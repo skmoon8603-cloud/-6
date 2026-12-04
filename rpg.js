@@ -224,6 +224,16 @@ function http(app, { store, auth, accounts }) {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const d = await store.get(ALD); return { body: { list: ((d && d.list) || []).slice().reverse() } };
   }));
+  // 관리자 전용: 모든 유저의 전체 재산(주머니 골드 + 은행 예금 - 빚) 순위
+  app.get('/api/rpg/admin/wealth', wrap(async (_req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const rows = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save && typeof d.save === 'object').map((d) => {
+      const S = d.save, B = S.bank && typeof S.bank === 'object' ? S.bank : {}; const gold = Math.round(num(S.gold, 0, 1e13)), dep = Math.round(num(B.dep, 0, 1e13)), loan = Math.round(num(B.loan, 0, 1e13));
+      return { uid: d.uid, name: cleanName(S.name) || '모험가', lv: Math.round(num(S.lv, 1, 999)), gold, dep, loan, tot: gold + dep, t: d.t || 0 }; }).sort((a, b) => b.tot - a.tot);
+    const top = rows.slice(0, 300);
+    for (const r of top) { const a = await accounts.get(r.uid); r.nick = a ? a.nick : ''; }
+    return { body: { list: top, total: rows.length, sum: rows.reduce((x, r) => x + r.tot, 0) } };
+  }));
   app.post('/api/rpg/admin/alerts/clear', wrap(async (_req, uid) => {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     await store.txn([ALD], (m) => { m[ALD] = { id: ALD, list: [] }; }); return { body: { ok: true } };
