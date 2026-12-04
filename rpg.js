@@ -123,6 +123,7 @@ async function linkByNick(store, nick) {
 }
 
 /** REST + 화면 제공 */
+const RPGX = {}; // http 쪽과 실시간 쪽이 함께 쓰는 것 (부계정 확인 등)
 const GUILD = { by: new Map() }; // uid -> 길드 이름 (머리 위 이름표용)
 const NOTE = { fn: null }; // 길드 소식을 접속 중인 사람에게 (attach 에서 채움)
 const ALERT = { fn: null, add: null }; // 의심 기록이 생기면 접속 중인 관리자에게 바로 알림 (attach 에서 채움)
@@ -166,7 +167,7 @@ function http(app, { store, auth, accounts }) {
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, item: g.item, setCls: g.setCls, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
-    return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0 } };
+    return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
   app.post('/api/rpg/save', wrap(async (req, uid) => {
     const save = req.body && req.body.save;
@@ -184,12 +185,13 @@ function http(app, { store, auth, accounts }) {
     const id = docId(uid), t = Date.now();
     // 다른 기기가 더 최근에 저장했으면 거절한다 (예전 데이터가 새 데이터를 덮어쓰지 않게)
     const base = req.body && Number.isFinite(req.body.base) ? req.body.base : null;
+    const sid = req.body && typeof req.body.sid === 'string' ? req.body.sid.slice(0, 24) : ''; // 같은 창이 보낸 저장끼리는 충돌로 보지 않는다
     let conflict = false;
     const alerts = [];
     await store.txn([id], (m) => {
-      const cur = m[id]; if (base != null && cur && cur.t && cur.t !== base) { conflict = true; return; }
+      const cur = m[id]; if (base != null && cur && cur.t && cur.t !== base && !(sid && cur.sid === sid)) { conflict = true; return; }
       if (uid !== ADMIN_ID && cur && cur.save && typeof cur.save === 'object') audit(uid, cur.save, save, alerts);
-      m[id] = { id, uid, save, t };
+      m[id] = { id, uid, save, t, sid };
     });
     if (conflict) return { status: 409, body: { error: 'conflict' } };
     if (alerts.length) alertAdd(alerts).catch(() => {});
@@ -512,12 +514,14 @@ function http(app, { store, auth, accounts }) {
   }));
   app.post('/api/rpg/auc/bid', wrap(async (req, uid) => {
     const b = req.body || {}; const id = String(b.id || ''); const amt = Math.round(num(b.amt, 1, 1e11));
+    if (RPGX.devNote) await RPGX.devNote(uid, b.dv).catch(() => {});
     if (limited('ab:' + uid, 30, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
     let err = '', prev = null, row = null;
     await store.txn([AUC], (m) => {
       const d = m[AUC]; const r = d && d.list.find((x) => x.id === id);
       if (!r || r.end <= Date.now()) { err = 'gone'; return; }
       if (r.s === uid) { err = 'self'; return; }
+      if (RPGX.sameDev && RPGX.sameDev(uid, r.s)) { err = 'alt'; return; }
       if (r.b === uid) { err = 'top'; return; }
       const need = r.bid ? Math.ceil(r.bid * 1.05) : r.start;
       if (amt < need) { err = 'low'; return; }
@@ -677,6 +681,13 @@ function attach(io, { auth, accounts, store }) {
   TAKE.fn = (uid) => { const o = byUid.get(uid); if (!o) return 0; o.emit('takeover'); return 1; };
   const duels = new Map(); let pend = []; let lobbies = []; // 결투 신청 · 1:다수 결투 대기실
   const trades = new Map(); // 거래
+  // ===== 부계정 막기: 같은 기기(브라우저)에서 접속한 적 있는 계정끼리는 거래·경매를 못 한다 =====
+  const DEVD = '__devs'; let DEV = null, devDirty = false;
+  const devLoad = async () => { if (DEV) return DEV; const d = await store.get(DEVD).catch(() => null); DEV = new Map(Object.entries((d && d.m) || {})); return DEV; };
+  const devNote = async (uid, dv) => { dv = String(dv || '').replace(/[^a-z0-9]/gi, '').slice(0, 32); if (dv.length < 8) return; const M = await devLoad(); const l = M.get(dv) || []; if (!l.includes(uid)) { l.push(uid); if (l.length > 30) l.shift(); M.set(dv, l); devDirty = true; } };
+  setInterval(() => { if (!devDirty || !DEV) return; devDirty = false; store.txn([DEVD], (m) => { m[DEVD] = { id: DEVD, m: Object.fromEntries(DEV) }; }).catch(() => { devDirty = true; }); }, 20000);
+  const sameDev = (a, b) => { if (!DEV || !a || !b || a === b) return false; for (const l of DEV.values()) if (l.includes(a) && l.includes(b)) return true; return false; };
+  RPGX.sameDev = sameDev; RPGX.devNote = devNote;
   const raidPend = new Map(); // 파티 id -> 레이드 준비 중
   const parties = new Map(); // 파티 id -> { lead, m: [uid...] }  (최대 4명)
   const partyOf = (u) => { for (const [id, T] of parties) if (T.m.includes(u)) return id; return null; };
@@ -720,6 +731,7 @@ function attach(io, { auth, accounts, store }) {
   ns.on('connection', (socket) => {
     const uid = socket.data.uid;
     socket.data.v = String((socket.handshake.auth && socket.handshake.auth.v) || '').slice(0, 20);
+    devNote(uid, socket.handshake.auth && socket.handshake.auth.dv).catch(() => {});
     const old = byUid.get(uid);
     if (old && old !== socket) { old.emit('kicked'); old.disconnect(true); } // 같은 계정은 한 곳에서만
     byUid.set(uid, socket);
@@ -896,6 +908,7 @@ function attach(io, { auth, accounts, store }) {
         if (mine || gone || stale) { tEnd(id0, '거래가 끝났어요'); continue; }
         return socket.emit('tr:msg', '상대가 다른 사람과 거래 중이에요. 잠시 뒤에 다시 신청해 주세요');
       }
+      if (uid !== ADMIN_ID && sameDev(uid, t.data.uid)) return socket.emit('tr:msg', '같은 기기에서 접속한 계정(부계정)끼리는 거래할 수 없어요');
       { const la = socket.data.p && socket.data.p[5], lb = t.data.p && t.data.p[5]; if (la && lb && Math.abs(la - lb) >= 60) return socket.emit('tr:msg', '레벨 차이가 60 이상이면 거래할 수 없어요'); }
       const id = Math.random().toString(36).slice(2, 9);
       trades.set(id, { a: uid, b: t.data.uid, off: {}, lk: new Set(), ok: false, t: Date.now() });
