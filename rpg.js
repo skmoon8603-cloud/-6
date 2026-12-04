@@ -230,7 +230,7 @@ function http(app, { store, auth, accounts }) {
     const rows = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save && typeof d.save === 'object').map((d) => {
       const S = d.save, B = S.bank && typeof S.bank === 'object' ? S.bank : {}; const gold = Math.round(num(S.gold, 0, 1e13)), dep = Math.round(num(B.dep, 0, 1e13)), loan = Math.round(num(B.loan, 0, 1e13));
       const homes = S.homes && typeof S.homes === 'object' ? Object.keys(S.homes).slice(0, 20).map(word) : [], veh = Array.isArray(S.veh) ? S.veh.slice(0, 20).map(word) : [];
-      return { uid: d.uid, name: cleanName(S.name) || '모험가', lv: Math.round(num(S.lv, 1, 999)), gold, dep, loan, homes, land: Math.round(num(S.land, 0, 99)), veh, tot: gold + dep }; });
+      return { uid: d.uid, name: cleanName(S.name) || '모험가', lv: Math.round(num(S.lv, 1, 999)), gold, dep, loan, gw: Math.round(num(S.gw, 0, 1e9)), cw: Math.round(num(S.casinoWon, 0, 1e13)), homes, land: Math.round(num(S.land, 0, 99)), veh, tot: gold + dep }; });
     const hf = word(String((_req.query && _req.query.home) || ''));
     const top = rows.filter((r) => !hf || r.homes.includes(hf)).sort((a, b) => b.tot - a.tot).slice(0, 400);
     await Promise.all(top.map(async (r) => { try { const a = await accounts.get(r.uid); r.nick = a ? a.nick : ''; } catch (e) { r.nick = ''; } }));
