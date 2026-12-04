@@ -401,6 +401,21 @@ function http(app, { store, auth, accounts }) {
     const pick = { name: s.name, lv: s.lv, cls: s.cls, job: s.job, job3: s.job3, gold: s.gold, bank: s.bank ? { dep: s.bank.dep, loan: s.bank.loan } : null, eq: s.eq, bag: s.bag, pots: s.pots, mats: s.mats, veh: s.veh, ride: s.ride, quick: s.quick, pets: s.pets, petOn: s.petOn };
     return { body: { save: pick, t: d.t || 0, online: !!(GIFT.on && GIFT.on(to)) } };
   }));
+  // ===== 강제 로그아웃 (모든 기기) =====
+  const RVD = '__revoke';
+  store.get(RVD).then((d) => { for (const [u, t] of Object.entries((d && d.m) || {})) auth.setRevoked(u, t); }).catch(() => {});
+  const logoutAll = async (id) => {
+    const t = Date.now(); auth.setRevoked(id, t);
+    await store.txn([RVD], (m) => { const d = m[RVD] || { id: RVD, m: {} }; d.m = d.m || {}; d.m[id] = t; m[RVD] = d; });
+    const io = RPGX.io;
+    try { if (io) for (const ns of [io.of('/'), io.of('/rpg'), io.of('/horror')]) for (const s of ns.sockets.values()) if (s.data && s.data.uid === id) { s.emit('auth:revoked'); s.disconnect(true); } } catch (e) {}
+  };
+  app.post('/api/rpg/admin/logoutall', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const user = String((req.body && req.body.user) || '').normalize('NFC').trim().toLowerCase();
+    if (!user || !(await accounts.raw('u-' + user))) return { status: 400, body: { error: 'no_account' } };
+    await logoutAll('u-' + user); return { body: { ok: true } };
+  }));
   app.post('/api/rpg/admin/resetpw', wrap(async (req, uid) => {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const user = String((req.body && req.body.user) || '').normalize('NFC').trim().toLowerCase();
@@ -408,6 +423,7 @@ function http(app, { store, auth, accounts }) {
     if (!user) return { status: 400, body: { error: 'bad_user' } };
     const r = await accounts.adminSetPw('u-' + user, pw);
     if (r.error) return { status: 400, body: r };
+    await logoutAll('u-' + user); // 비번을 바꾸면 켜져 있던 모든 기기도 로그아웃
     return { body: { ok: true } };
   }));
 
@@ -644,6 +660,7 @@ function http(app, { store, auth, accounts }) {
 
 /** 실시간: 같은 맵의 다른 플레이어 보여주기 */
 function attach(io, { auth, accounts, store }) {
+  RPGX.io = io;
   if (store) linkByNick(store, '주시완').then((r) => { linkStatus = r; console.log('[rpg] 주시완 계정 연동:', r); }).catch((e) => { linkStatus = 'error'; console.error('[rpg] 연동 오류', e.message); });
   const ns = io.of('/rpg');
   // ===== 서버 이벤트: 매일 23시 평화의 마을에 거대 슬라임 =====

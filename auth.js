@@ -23,6 +23,9 @@ function signSession(uid) {
   const p = b64(JSON.stringify({ u: uid, exp: Date.now() + SESSION_MS }));
   return p + '.' + sig(p);
 }
+// 강제 로그아웃: uid -> 이 시각 이전에 만든 로그인은 모두 무효
+const REVOKED = new Map();
+function setRevoked(uid, t) { if (uid) REVOKED.set(uid, +t || Date.now()); }
 function verifySession(t) {
   if (typeof t !== 'string' || t.length > 600) return null;
   const i = t.indexOf('.');
@@ -30,6 +33,7 @@ function verifySession(t) {
   try {
     const o = JSON.parse(Buffer.from(t.slice(0, i), 'base64url').toString('utf8'));
     if (!o || typeof o.u !== 'string' || !(o.exp > Date.now())) return null;
+    const rv = REVOKED.get(o.u); if (rv && o.exp - SESSION_MS <= rv) return null;
     return { uid: o.u };
   } catch (e) { return null; }
 }
@@ -80,4 +84,4 @@ async function githubProfile(code, redirect) {
   } catch (e) { console.error('[auth] github failed:', e.message); return null; }
 }
 
-module.exports = { newState, okState, githubUrl, githubProfile, GITHUB, signSession, verifySession, verifyGoogle, GOOGLE_CLIENT_ID, DEV_LOGIN };
+module.exports = { setRevoked, REVOKED, newState, okState, githubUrl, githubProfile, GITHUB, signSession, verifySession, verifyGoogle, GOOGLE_CLIENT_ID, DEV_LOGIN };
