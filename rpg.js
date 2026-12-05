@@ -124,7 +124,7 @@ async function linkByNick(store, nick) {
 
 // ===== 수업 시간 잠금: 평일 수업 시간에는 관리자와 관리자가 지정한 사람만 들어온다 =====
 // 한국 시간 기준. 월·목·금은 6교시(오후 3시), 화·수는 7교시(오후 4시)까지
-const SCHOOL = { doc: '__school', on: true, allow: [], start: 8 * 60 + 30, ends: { 1: 15 * 60, 2: 16 * 60, 3: 16 * 60, 4: 15 * 60, 5: 15 * 60 }, loaded: false };
+const SCHOOL = { doc: '__school', on: true, allow: [], start: 9 * 60, ends: { 1: 15 * 60, 2: 16 * 60, 3: 16 * 60, 4: 15 * 60, 5: 15 * 60 }, loaded: false };
 async function schoolLoad(store) { if (SCHOOL.loaded || !store) return; SCHOOL.loaded = true; try { const d = await store.get(SCHOOL.doc); if (d) { SCHOOL.on = d.on !== false; SCHOOL.allow = Array.isArray(d.allow) ? d.allow : []; } } catch (e) {} }
 function schoolNow(t = Date.now()) { const d = new Date(t + 9 * 3600e3), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(), end = SCHOOL.ends[wd]; if (process.env.SCHOOL_FORCE) return { lock: true, end: '15:00' }; // 테스트용
   return { lock: !!end && m >= SCHOOL.start && m < end, end: end ? String(Math.floor(end / 60)).padStart(2, '0') + ':' + String(end % 60).padStart(2, '0') : '' }; }
