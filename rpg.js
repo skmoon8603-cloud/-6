@@ -122,6 +122,15 @@ async function linkByNick(store, nick) {
   return result;
 }
 
+// ===== 수업 시간 잠금: 평일 수업 시간에는 관리자와 관리자가 지정한 사람만 들어온다 =====
+// 한국 시간 기준. 월·목·금은 6교시(오후 3시), 화·수는 7교시(오후 4시)까지
+const SCHOOL = { doc: '__school', on: true, allow: [], start: 8 * 60 + 30, ends: { 1: 15 * 60, 2: 16 * 60, 3: 16 * 60, 4: 15 * 60, 5: 15 * 60 }, loaded: false };
+async function schoolLoad(store) { if (SCHOOL.loaded || !store) return; SCHOOL.loaded = true; try { const d = await store.get(SCHOOL.doc); if (d) { SCHOOL.on = d.on !== false; SCHOOL.allow = Array.isArray(d.allow) ? d.allow : []; } } catch (e) {} }
+function schoolNow(t = Date.now()) { const d = new Date(t + 9 * 3600e3), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(), end = SCHOOL.ends[wd]; if (process.env.SCHOOL_FORCE) return { lock: true, end: '15:00' }; // 테스트용
+  return { lock: !!end && m >= SCHOOL.start && m < end, end: end ? String(Math.floor(end / 60)).padStart(2, '0') + ':' + String(end % 60).padStart(2, '0') : '' }; }
+function schoolBlocked(uid) { if (!SCHOOL.on || uid === ADMIN_ID || SCHOOL.allow.some((a) => a.id === uid)) return null; const n = schoolNow(); return n.lock ? n.end : null; }
+const SCHOOLGRACE = { t: 0 }; // 잠금이 시작된 직후 잠깐은 마지막 저장을 받아 준다
+
 /** REST + 화면 제공 */
 const RPGX = {}; // http 쪽과 실시간 쪽이 함께 쓰는 것 (부계정 확인 등)
 const GUILD = { by: new Map() }; // uid -> 길드 이름 (머리 위 이름표용)
@@ -154,6 +163,7 @@ function http(app, { store, auth, accounts }) {
       const uid = who(req);
       if (!uid) return res.status(401).json({ error: 'unauthorized' });
       if (store) { await sancLoad(store); if (banLeft(uid) && !/delete/.test(req.path)) return res.status(403).json({ error: 'banned', left: leftTxt(banLeft(uid)) }); }
+      if (store && /^\/api\/rpg\/save/.test(req.originalUrl || req.path)) { await schoolLoad(store); const se = schoolBlocked(uid); if (se && !(req.method === 'POST' && Date.now() - SCHOOLGRACE.t < 180e3)) return res.status(403).json({ error: 'school', end: se }); }
       const r = await fn(req, uid);
       res.status(r.status || 200).json(r.body);
     } catch (e) { console.error('[rpg]', e && e.stack || e); res.status(500).json({ error: 'server_error' }); }
@@ -401,6 +411,27 @@ function http(app, { store, auth, accounts }) {
     if (!s) return { body: { none: 1 } };
     const pick = { name: s.name, lv: s.lv, cls: s.cls, job: s.job, job3: s.job3, gold: s.gold, bank: s.bank ? { dep: s.bank.dep, loan: s.bank.loan } : null, eq: s.eq, bag: s.bag, pots: s.pots, mats: s.mats, veh: s.veh, ride: s.ride, quick: s.quick, pets: s.pets, petOn: s.petOn };
     return { body: { save: pick, t: d.t || 0, online: !!(GIFT.on && GIFT.on(to)) } };
+  }));
+  // 관리자: 수업 시간 잠금 설정 (켜기/끄기, 들어올 수 있는 사람)
+  app.get('/api/rpg/admin/school', wrap(async (_req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    await schoolLoad(store); return { body: { on: SCHOOL.on, allow: SCHOOL.allow, now: schoolNow() } };
+  }));
+  app.post('/api/rpg/admin/school', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    await schoolLoad(store); const b = req.body || {};
+    if (typeof b.on === 'boolean') SCHOOL.on = b.on;
+    if (b.add) {
+      const q = String(b.add).normalize('NFC').trim().toLowerCase(); if (!q) return { status: 400, body: { error: 'empty' } };
+      const L = await accounts.adminFind(q); const hit = L.filter((a) => a.user.toLowerCase() === q || String(a.nick || '').toLowerCase() === q || String(a.name || '').toLowerCase() === q);
+      if (!hit.length) return { status: 404, body: { error: 'not_found' } };
+      if (hit.length > 1) return { status: 409, body: { error: 'many', list: hit.map((a) => a.user + '(' + (a.name || a.nick) + ')') } };
+      const id = 'u-' + hit[0].user; if (!SCHOOL.allow.some((a) => a.id === id)) SCHOOL.allow.push({ id, label: hit[0].user + ' · ' + (hit[0].name || hit[0].nick || '') });
+    }
+    if (b.del) SCHOOL.allow = SCHOOL.allow.filter((a) => a.id !== String(b.del));
+    await store.txn([SCHOOL.doc], (m) => { m[SCHOOL.doc] = { id: SCHOOL.doc, on: SCHOOL.on, allow: SCHOOL.allow }; });
+    SCHOOLGRACE.t = Date.now(); if (SCHOOL.kick) SCHOOL.kick();
+    return { body: { ok: true, on: SCHOOL.on, allow: SCHOOL.allow, now: schoolNow() } };
   }));
   // ===== 강제 로그아웃 (모든 기기) =====
   const RVD = '__revoke';
@@ -784,11 +815,15 @@ function attach(io, { auth, accounts, store }) {
       const a = await accounts.get(s.uid);
       if (!a) return next(new Error('unauthorized'));
       await sancLoad(store); const bl = banLeft(s.uid); if (bl) return next(new Error('banned:' + leftTxt(bl)));
+      await schoolLoad(store); const se = schoolBlocked(s.uid); if (se) return next(new Error('school:' + se));
       socket.data.uid = s.uid; socket.data.nick = a.nick;
       try { const d = await store.get(docId(s.uid)); socket.data.dkOk = DK_NAMES.has(a.nick) || !!(d && d.save && DK_NAMES.has(d.save.name)); } catch (e) { socket.data.dkOk = false; }
       next();
     } catch (e) { next(new Error('server_error')); }
   });
+  // 수업 시간이 되면 들어와 있던 사람도 저장시키고 내보낸다
+  SCHOOL.kick = () => { for (const s2 of ns.sockets.values()) { const se = s2.data && schoolBlocked(s2.data.uid); if (se) { s2.emit('school', { end: se }); setTimeout(() => { try { s2.disconnect(true); } catch (e) {} }, 4000); } } };
+  { let was = false; setInterval(() => { const n = schoolNow().lock && SCHOOL.on; if (n && !was) SCHOOLGRACE.t = Date.now(); if (n) SCHOOL.kick(); was = n; }, 20000).unref?.(); }
   ns.on('connection', (socket) => {
     const uid = socket.data.uid;
     socket.data.v = String((socket.handshake.auth && socket.handshake.auth.v) || '').slice(0, 20);
