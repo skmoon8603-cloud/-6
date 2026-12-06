@@ -31,7 +31,7 @@ GRANTS.push({ id: 'title-fav-otter-1116', nick: 'otter', name: 'otter', title: '
 GRANTS.push({ id: 'lv60-jusiwan-1116', nick: '주시완', name: '주시완', setLv: 60, recalc: true }); // 주시완 Lv60 (스킬·능력치 포인트도 Lv60에 맞게 다시 계산)
 // (취소) 「왕정훈 찐계」에 잘못 내린 조정. 이미 적용됐다면 아래 복구가 한 번 들어간다.
 GRANTS.push({ id: 'restore-hanback-1116', nick: 'hanback0820', name: '왕정훈 찐계', requires: 'penalty-hanback-1115', setLv: 46, goldMul: 2, recalc: true });
-const PK_ALWAYS = new Set(['왕정훈 본계']); // PvP를 끌 수 없는 캐릭터
+const PK_ALWAYS = new Set([]); // PvP를 끌 수 없는 캐릭터 (12-06: 왕정훈 본계 해제)
 // 「왕정훈 본계」: 레벨 -8 (그만큼 받은 스킬 1·능력치 3 포인트도 회수), 골드 절반
 GRANTS.push({ id: 'penalty-wjh-main-1116', name: '왕정훈 본계', lvAdd: -8, spDown: 8, apDown: 24, goldMul: 0.5 });
 GRANTS.push({ id: 'dalkong-choi-1117', nick: '최범규 vr2', name: '최범규 vr2', item: 'dalkong' }); // 최범규 vr2에게 달콩빔 (하루 10번)
@@ -185,7 +185,7 @@ function http(app, { store, auth, accounts }) {
     if (JSON.stringify(save).length > MAX_SAVE) return { status: 413, body: { error: 'too_big' } };
     if (uid !== ADMIN_ID) { // 조작 방지: 말이 안 되는 값은 정상 범위로 되돌린다
       const fix = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
-      save.lv = fix(save.lv, 1, 240, 1); save.gold = fix(save.gold, 0, 1e11, 0);
+      save.lv = fix(save.lv, 1, 260, 1); save.gold = fix(save.gold, 0, 1e11, 0);
       if (save.bank && typeof save.bank === 'object') save.bank.dep = fix(save.bank.dep, 0, 1e10, 0);
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
@@ -388,7 +388,7 @@ function http(app, { store, auth, accounts }) {
     if (!(await accounts.get(to))) return { status: 404, body: { error: 'no_user' } };
     const id = 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const g = { id };
-    const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 240) { g.setLv = lv; g.recalc = true; }
+    const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 260) { g.setLv = lv; g.recalc = true; }
     const gold = Math.round(+b.goldAdd || 0); if (gold > 0) g.goldAdd = Math.min(gold, 1e10);
     if (typeof b.item === 'string' && /^[a-z0-9_{}]{1,30}$/.test(b.item)) g.item = b.item;
     if (Array.isArray(b.items)) { const L = b.items.filter((x) => typeof x === 'string' && /^[a-z0-9_{}]{1,30}$/.test(x)).slice(0, 20); if (L.length) g.items = L; }
@@ -397,7 +397,7 @@ function http(app, { store, auth, accounts }) {
     const c = cnt(b.cons); if (c) g.cons = c; const m = cnt(b.mats); if (m) g.mats = m;
     if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
     if (Object.keys(g).length < 2) return { status: 400, body: { error: 'empty' } };
-    { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 240; A.t = Date.now(); GALLOW.set(to, A); }
+    { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); }
     const gd = grantDoc(to);
     await store.txn([gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; });
     const live = GIFT.fn ? GIFT.fn(to, g) : 0;
