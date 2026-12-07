@@ -884,6 +884,7 @@ function attach(io, { auth, accounts, store }) {
         d.bg ? 1 : 0, // 우유를 마셔서 커졌는지
         GUILD.by.get(uid) || '', // 길드 이름
         Math.round(num(d.rl, 0, 1000)), // 구르기 횟수 (바뀌면 다른 사람 화면에서 한 바퀴 구른다)
+        map, // 이 사람이 있는 맵 (맵을 옮기는 순간 늦게 도착한 다른 맵 사람이 겹쳐 보이지 않게)
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
