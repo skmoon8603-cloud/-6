@@ -1205,7 +1205,7 @@ function attach(io, { auth, accounts, store }) {
     socket.on('rock:hit', (d) => {
       if (socket.data.map !== 'shaft1' || !d) return; const i = Math.floor(+d.i); if (!(i >= 0 && i < 3000)) return;
       const now = Date.now(); const rk = socket.data.ch + ':' + i; // 돌은 같은 채널끼리 공유
-      if (now - (socket.data.rockT || 0) < 850) { socket.emit('rock:no', { i, ms: Math.max(0, (ROCKS.get(rk) || 0) - now) }); return; }
+      if (now - (socket.data.rockT || 0) < (uid === ADMIN_ID ? 85 : 850)) { /* 관리자 곡괭이 10배 */ socket.emit('rock:no', { i, ms: Math.max(0, (ROCKS.get(rk) || 0) - now) }); return; }
       if ((ROCKS.get(rk) || 0) > now) { socket.emit('rock:no', { i, ms: ROCKS.get(rk) - now }); return; }
       socket.data.rockT = now; ROCKS.set(rk, now + ROCK_MS); if (ROCKS.size > 4000) for (const [k, t] of ROCKS) if (t <= now) ROCKS.delete(k);
       socket.emit('rock:ok', { i, o: rollOre(), ms: ROCK_MS });
