@@ -185,7 +185,7 @@ function http(app, { store, auth, accounts }) {
     if (JSON.stringify(save).length > MAX_SAVE) return { status: 413, body: { error: 'too_big' } };
     if (uid !== ADMIN_ID) { // 조작 방지: 말이 안 되는 값은 정상 범위로 되돌린다
       const fix = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
-      save.lv = fix(save.lv, 1, 260, 1); save.gold = fix(save.gold, 0, 1e11, 0);
+      save.lv = fix(save.lv, 1, 310, 1); save.gold = fix(save.gold, 0, 1e11, 0);
       if (save.bank && typeof save.bank === 'object') save.bank.dep = fix(save.bank.dep, 0, 1e10, 0);
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
@@ -388,7 +388,7 @@ function http(app, { store, auth, accounts }) {
     if (!(await accounts.get(to))) return { status: 404, body: { error: 'no_user' } };
     const id = 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const g = { id };
-    const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 260) { g.setLv = lv; g.recalc = true; }
+    const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 310) { g.setLv = lv; g.recalc = true; }
     const gold = Math.round(+b.goldAdd || 0); if (gold > 0) g.goldAdd = Math.min(gold, 1e10);
     if (typeof b.item === 'string' && /^[a-z0-9_{}]{1,30}$/.test(b.item)) g.item = b.item;
     if (Array.isArray(b.items)) { const L = b.items.filter((x) => typeof x === 'string' && /^[a-z0-9_{}]{1,30}$/.test(x)).slice(0, 20); if (L.length) g.items = L; }
