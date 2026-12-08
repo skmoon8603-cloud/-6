@@ -70,8 +70,9 @@ function create({ accounts, auth, market, onMarket, stocks, onStock, onNick }) {
       return { status: 200, body: { session: auth.signSession(r.acct.id), account: r.acct } };
     }),
     signin: wrap(async (req) => {
-      if (limited('s:' + req.ip, 15, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
       const b = req.body || {};
+      const adm = 'u-' + String(b.username || '').normalize('NFC').trim().toLowerCase() === (process.env.ADMIN_ID || 'u-skmoon'); // 관리자는 몇 번 틀려도 다시 칠 수 있다
+      if (!adm && limited('s:' + req.ip, 15, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
       const r = await accounts.signin(b.username, b.password);
       if (r.error) return { status: r.error === 'locked' ? 429 : 401, body: { error: r.error } };
       return { status: 200, body: { session: auth.signSession(r.acct.id), account: r.acct } };

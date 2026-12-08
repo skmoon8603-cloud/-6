@@ -12,6 +12,7 @@ const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 3
 const normUser = (n) => String(n || '').normalize('NFC').trim().toLowerCase();
 const validUser = (u) => u.length >= 2 && u.length <= 20 && !/[\u0000-\u001f\u007f]/.test(u);
 const fails = new Map(); // 아이디별 로그인 실패 제한 { n, until }
+const noLock = (u) => 'u-' + u === (process.env.ADMIN_ID || 'u-skmoon'); // 관리자는 몇 번 틀려도 잠기지 않는다
 
 let clock = () => Date.now();
 const setClock = (f) => { clock = f || (() => Date.now()); };
@@ -83,7 +84,7 @@ class Accounts {
   async signin(username, password) {
     const u = normUser(username);
     if (!validUser(u) || typeof password !== 'string' || password.length > 64) return { error: 'bad_login' };
-    const f = fails.get(u);
+    const f = noLock(u) ? null : fails.get(u);
     if (f && f.until > Date.now()) return { error: 'locked' };
     const a = await this.store.get('u-' + u);
     const salt = a && a.pw ? Buffer.from(a.pw.salt, 'base64') : Buffer.alloc(16);
@@ -91,7 +92,7 @@ class Accounts {
     const ok = !!(a && a.pw) && crypto.timingSafeEqual(got, Buffer.from(a.pw.hash, 'base64'));
     if (!ok) {
       const n = ((f && !(f.until && f.until <= Date.now()) ? f.n : 0) || 0) + 1;
-      fails.set(u, { n, until: n >= 5 ? Date.now() + 300000 : 0 });
+      if (!noLock(u)) fails.set(u, { n, until: n >= 5 ? Date.now() + 300000 : 0 });
       if (fails.size > 5000) fails.clear();
       return { error: 'bad_login' };
     }
@@ -221,10 +222,10 @@ class Accounts {
     if (!a) return { error: 'no_account' };
     if (a.pw) {
       if (typeof password !== 'string' || password.length > 64) return { error: 'bad_login' };
-      const u = String(id).replace(/^u-/, ''); const f = fails.get(u);
+      const u = String(id).replace(/^u-/, ''); const f = noLock(u) ? null : fails.get(u);
       if (f && f.until > Date.now()) return { error: 'locked' };
       const got = await scrypt(password, Buffer.from(a.pw.salt, 'base64'));
-      if (!crypto.timingSafeEqual(got, Buffer.from(a.pw.hash, 'base64'))) { const n = ((f && f.n) || 0) + 1; fails.set(u, { n, until: n >= 5 ? Date.now() + 300000 : 0 }); return { error: 'bad_login' }; }
+      if (!crypto.timingSafeEqual(got, Buffer.from(a.pw.hash, 'base64'))) { const n = ((f && f.n) || 0) + 1; if (!noLock(u)) fails.set(u, { n, until: n >= 5 ? Date.now() + 300000 : 0 }); return { error: 'bad_login' }; }
     } else if (!viaSession) return { error: 'bad_login' };
     if (a.locked) return { error: 'locked' };
     await this.store.remove(id);
