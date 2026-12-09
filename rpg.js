@@ -41,7 +41,6 @@ GRANTS.push({ id: 'lv91-songdoha-1120', nick: '섹시한 송도하', name: '섹�
 GRANTS.push({ id: 'lv90-baekbf-1121', nick: '백지헌남친', name: '백지헌남친', setLv: 90 }); // 「백지헌남친」 레벨 90
 GRANTS.push({ id: 'title-nofind-baekbf', nick: '백지헌남친', name: '백지헌남친', title: 'nofind', keep: true }); // 칭호 「계정을 못 찾은 자」
 GRANTS.push({ id: 'dweapon-baekbf-1122', nick: '백지헌남친', name: '백지헌남친', item: 'w_{cls}5' }); // 백지헌남친: 내 직업 드래곤 무기
-GRANTS.push({ id: 'house-kimdongwoo-1209', nick: '김동우', name: '김동우', house: 'grand' }); // 「김동우」 대저택 지급 (평야에서 직접 세운다)
 GRANTS.push({ id: 'lv122-parkjm-1122', nick: '박종모', name: '박종모', setLv: 122 }); // 「박종모」 레벨 122
 GRANTS.push({ id: 'pettake-seungrae2-1201', name: '승래부계', requires: 'pet-seungrae2-1201', petTake: { t: 'spider', lv: 20 } }); // 「승래부계」에 준 Lv20 아라크네 다시 회수 (받은 경우에만)
 GRANTS.push({ id: 'debt-beomgyu-1128', nick: '뉴비도우미-범규', name: '뉴비도우미-범규', clearDebt: true }); // 「뉴비도우미-범규」 빚 없애기
@@ -475,6 +474,39 @@ function http(app, { store, auth, accounts }) {
     homes.data = null;
     return { body: { ok: true, n: done.length, names: done } };
   }));
+  // 1회성 (12/9): 관리자 빼고 모든 사람의 🚁 헬기·🏰 대저택 회수, 「김동우」는 🏎 람보르기니·🏡 저택도 회수 (환불 없음 · '__strip1209'에 백업)
+  const STRIP = { id: '__strip1209', run: false };
+  async function stripOnce() {
+    if (STRIP.run) return; STRIP.run = true;
+    try {
+      const mark = await store.get(STRIP.id); if (mark && mark.done) return;
+      const all = await store.listAll(), now = Date.now(), done = [], bk = [];
+      for (const d0 of all) {
+        if (!d0 || typeof d0.id !== 'string' || !d0.id.startsWith('__rpg:') || d0.uid === ADMIN_ID || !d0.save) continue;
+        const u = d0.id.slice(6); let kim = d0.save.name === '김동우';
+        if (!kim) { try { const a = await accounts.get(u); kim = !!(a && a.nick === '김동우'); } catch (e) {} }
+        const vt = kim ? ['heli', 'lambo'] : ['heli'], ht = kim ? ['grand', 'mansion'] : ['grand'];
+        const S0 = d0.save, hasV = Array.isArray(S0.veh) && S0.veh.some((k) => vt.includes(k)), hasH = S0.homes && typeof S0.homes === 'object' && ht.some((k) => S0.homes[k]);
+        if (!hasV && !hasH) continue;
+        await store.txn([d0.id], (m) => {
+          const d = m[d0.id]; if (!d || !d.save) return; const S = d.save;
+          bk.push({ uid: d.uid, name: S.name, veh: S.veh, homes: S.homes, home: S.home, ride: S.ride });
+          if (Array.isArray(S.veh)) S.veh = S.veh.filter((k) => !vt.includes(k));
+          if (vt.includes(S.ride)) { S.ride = ''; S.rideOn = null; }
+          if (S.homes && typeof S.homes === 'object') {
+            for (const k of ht) delete S.homes[k];
+            if (S.home && ht.includes(S.home.t)) { const nt = ['mansion', 'small', 'cabin', 'container', 'tent'].find((k) => S.homes[k]); if (nt) S.home.t = nt; else S.home = null; } // 남은 집 중 제일 좋은 집으로 (자리는 그대로)
+          }
+          d.t = now; d.sid = 'strip1209'; // 켜져 있는 기기의 옛 저장이 덮어쓰지 못하게
+          done.push(S.name || d.uid);
+        });
+        claims.delete(u); if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === u) s2.disconnect(true); } catch (e) {}
+      }
+      await store.txn([STRIP.id], (m) => { m[STRIP.id] = { id: STRIP.id, done: true, at: now, names: done, list: bk.slice(0, 500) }; });
+      homes.data = null; console.log('[rpg] strip1209:', done.length, done.join(', '));
+    } catch (e) { STRIP.run = false; console.error('[rpg] strip1209', e); }
+  }
+  setTimeout(() => { stripOnce(); }, 8000);
   app.post('/api/rpg/admin/logoutall', wrap(async (req, uid) => {
     if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
     const user = String((req.body && req.body.user) || '').normalize('NFC').trim().toLowerCase();
