@@ -822,6 +822,7 @@ function attach(io, { auth, accounts, store }) {
     if (T.lead === u) T.lead = T.m[0]; ptSend(id); };
   // 같이 사냥: 맵마다 '방장' 한 명이 몬스터를 움직이고, 나머지는 방장이 보내주는 몬스터 상태를 보며 때린 내용을 방장에게 보낸다.
   const hosts = new Map(); // 방(채널|맵) -> uid
+  const esAt = new Map(); // 방 -> 방장이 마지막으로 몬스터 상태를 보낸 시각 (멈춘 방장 찾기)
   // ===== 채널(서버 #1~#15): 채널마다 최대 12명, 같은 채널 사람끼리만 같은 맵에서 보인다 =====
   const CH_N = 15, CH_MAX = 12, CH1_PW = process.env.RPG_CH1_PW || '잠신중';
   const baseOf = (r) => String(r || '').slice(String(r || '').indexOf('|') + 1);
@@ -839,7 +840,7 @@ function attach(io, { auth, accounts, store }) {
     const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
     if (!next || next.data.uid === cur) return;
     const old = byUid.get(cur); if (old && old.data.room === m) old.emit('host', { m: baseOf(m), h: 0 });
-    hosts.set(m, next.data.uid); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m) });
+    hosts.set(m, next.data.uid); esAt.set(m, Date.now()); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m) });
   };
   ns.use(async (socket, next) => {
     try {
@@ -925,6 +926,14 @@ function attach(io, { auth, accounts, store }) {
     socket.on('cerr', (d) => { // 게임 화면에서 난 오류를 관리자 알림에 남긴다 (버그 찾기용)
       const k = 'cerr:' + uid, l = alertLast.get(k) || 0; if (Date.now() - l < 60e3) return; alertLast.set(k, Date.now());
       const msg = String((d && d.m) || '').slice(0, 300); if (!msg) return; alertAdd([{ u: uid, n: socket.data.nick || '?', k: 'err', msg: '🐞 ' + msg + ' (v' + socket.data.v + ')', t: Date.now() }]).catch(() => {});
+    });
+    // 손님 화면에 몇 초째 몬스터 소식이 없다: 방장이 멈췄으면 신고한 사람이 방장을 맡고, 방장 정보를 놓쳤으면 다시 알려 준다 (피가 안 줄고 안 보이는 보스 문제)
+    let hdT = 0;
+    socket.on('hostdead', () => {
+      const m = socket.data.room, now = Date.now(); if (!m || now - hdT < 4000 || socket.data.idle) return; hdT = now;
+      if (hosts.get(m) === uid) { socket.emit('host', { m: baseOf(m), h: 1, bd: bd(m) }); return; }
+      if (!hostOk(m) || now - (esAt.get(m) || 0) > 4000) { pickHost(m, uid); return; }
+      socket.emit('host', { m: baseOf(m), h: 0 });
     });
     socket.on('idle', (v) => { socket.data.idle = !!v; if (socket.data.room) pickHost(socket.data.room); }); // 다른 창을 보는 중
     // 실시간 음성: 같은 맵에서 음성을 켠 사람끼리 연결 신호를 중계한다
@@ -1084,8 +1093,11 @@ function attach(io, { auth, accounts, store }) {
     let evN = 0, evT = 0;
     const flood = () => { const now = Date.now(); if (now - evT > 1000) { evT = now; evN = 0; } return ++evN > 600; };
     // 방장 → 같은 맵 사람들: 몬스터 상태
+    let esNo = 0;
     socket.on('es', (l) => {
-      if (!amHost() || !l || flood()) return;
+      if (!amHost()) { const now = Date.now(); if (socket.data.room && now - esNo > 3000) { esNo = now; socket.emit('host', { m: baseOf(socket.data.room), h: 0 }); } return; } // 방장이 아닌데 방장인 줄 알고 있으면 알려 준다
+      if (!l || flood()) return;
+      esAt.set(socket.data.room, Date.now());
       if (Array.isArray(l)) { if (l.length > 150) return; }
       else if (typeof l === 'object') { const d = Array.isArray(l.d) ? l.d.slice(0, 150) : [], g = Array.isArray(l.g) ? l.g.slice(0, 150).map((x) => String(x).slice(0, 20)) : []; l = { d, g }; } // 바뀐 몬스터만 (전송량 절약)
       else return;
