@@ -586,6 +586,7 @@ function http(app, { store, auth, accounts }) {
   // ===== 경매장 =====
   // 물건은 올릴 때 서버가 맡고(올린 사람 가방에서 빠짐), 입찰한 돈도 그때 빠진다.
   // 더 높은 입찰이 오면 앞사람 돈은 돌려주고, 끝나면 낙찰자에게 물건·판 사람에게 돈(수수료 5%)을 지급으로 보낸다.
+  let aucNext = 0;
   const AUC = '__auction', AUC_DUR = [60, 1200, 3600, 43200], AUC_FEE = 0.05, AUC_MAX = 10;
   const sendGift = async (to, g) => {
     g.id = 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -633,6 +634,7 @@ function http(app, { store, auth, accounts }) {
       row = { id: 'a' + d.seq.toString(36), s: uid, sn: cleanName(b.n) || '모험가', it, start, bid: 0, b: '', bn: '', end: Date.now() + dur * 1000 };
       d.list.push(row); m[AUC] = d;
     });
+    if (row && !err) aucNext = Math.min(aucNext, row.end);
     if (err) return { status: 409, body: { error: err } };
     return { body: { ok: true, row } };
   }));
@@ -673,10 +675,11 @@ function http(app, { store, auth, accounts }) {
   // 끝난 경매 정산 (5초마다)
   let aucBusy = false;
   setInterval(async () => {
-    if (aucBusy) return; aucBusy = true;
+    if (aucBusy || Date.now() < aucNext) return; aucBusy = true; // 끝날 경매가 없으면 데이터베이스를 건드리지 않는다 (DB가 잠들 수 있게)
     try {
-      let done = [];
-      await store.txn([AUC], (m) => { const d = m[AUC]; if (!d || !d.list || !d.list.length) return; const now = Date.now(); done = d.list.filter((x) => x.end <= now); if (!done.length) return; d.list = d.list.filter((x) => x.end > now); m[AUC] = d; });
+      let done = [], nx = Infinity;
+      await store.txn([AUC], (m) => { const d = m[AUC]; if (!d || !d.list || !d.list.length) return; const now = Date.now(); done = d.list.filter((x) => x.end <= now); d.list = d.list.filter((x) => x.end > now); for (const x of d.list) nx = Math.min(nx, x.end); if (!done.length) return; m[AUC] = d; });
+      aucNext = Math.min(nx, Date.now() + 10 * 60000); // 다른 서버에서 올린 경매도 있을 수 있어 늦어도 10분마다 한 번은 확인
       for (const r of done) {
         if (r.b) {
           await sendGift(r.b, { auc: { it: r.it, msg: '경매에서 낙찰받았어요!' } });
