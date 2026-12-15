@@ -813,7 +813,7 @@ function attach(io, { auth, accounts, store }) {
   ALERT.fn = (a) => { const o = byUid.get(ADMIN_ID); if (o) o.emit('adm:alert', a); };
   GIFT.fn = (uid, g) => { const o = byUid.get(uid); if (!o) return 0; o.emit('gift', g); return 1; };
   TAKE.fn = (uid) => { const o = byUid.get(uid); if (!o) return 0; o.emit('takeover'); return 1; };
-  const duels = new Map(); let pend = []; let lobbies = []; // 결투 신청 · 1:다수 결투 대기실
+  const duels = new Map(); let pend = []; let lobbies = []; const pads = new Map(); // 마을 결투장 발판: ch → { 0: uid, 1: uid, tm } // 결투 신청 · 1:다수 결투 대기실
   const trades = new Map(); // 거래
   // ===== 부계정 막기: 같은 기기(브라우저)에서 접속한 적 있는 계정끼리는 거래·경매를 못 한다 =====
   const DEVD = '__devs'; let DEV = null, devDirty = false;
@@ -1171,6 +1171,28 @@ function attach(io, { auth, accounts, store }) {
       L.team.push(uid); const nm = (socket.data.p && socket.data.p[1]) || '?';
       socket.emit('duel:lobby', { role: 'team', n: L.team.length, left: Math.max(0, Math.ceil((15000 - (Date.now() - L.t)) / 1000)) });
       const s0 = byUid.get(L.solo); if (s0) s0.emit('tr:msg', '⚔ ' + nm + ' 님이 여럿 쪽에 참가했어요 (' + L.team.length + '명)');
+    });
+    // 마을 결투장: 양쪽 발판에 한 명씩 서면 3초 뒤 결투장으로
+    socket.on('duel:pad', (d) => {
+      const ch = socket.data.ch, side = d && (d.s === 0 || d.s === 1) ? d.s : -1;
+      let P0 = pads.get(ch); if (!P0) { P0 = { 0: null, 1: null, tm: null }; pads.set(ch, P0); }
+      const ok = (u) => { const q = u && byUid.get(u); return q && q.data.map === 'village' && q.data.ch === ch; };
+      const stop = () => { if (P0.tm) { clearTimeout(P0.tm); P0.tm = null; [P0[0], P0[1]].forEach((u) => { const q = u && byUid.get(u); if (q) q.emit('duel:padx'); }); } };
+      for (const k of [0, 1]) if (P0[k] === uid && k !== side) { P0[k] = null; stop(); }
+      for (const k of [0, 1]) if (P0[k] && !ok(P0[k])) { P0[k] = null; stop(); }
+      if (side < 0 || socket.data.map !== 'village') return;
+      if (P0[side] && P0[side] !== uid) return socket.emit('tr:msg', '이 발판에는 이미 다른 사람이 서 있어요');
+      P0[side] = uid;
+      if (P0[0] && P0[1] && !P0.tm) {
+        const a = P0[0], b = P0[1];
+        [a, b].forEach((u) => { const q = byUid.get(u); if (q) q.emit('duel:padcd', { t: 3 }); });
+        P0.tm = setTimeout(() => {
+          P0.tm = null; if (P0[0] !== a || P0[1] !== b || !ok(a) || !ok(b)) return;
+          P0[0] = null; P0[1] = null;
+          const key = 'arena' + Array.from({ length: 5 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('');
+          [a, b].forEach((u, i) => { const q = byUid.get(u); if (q) q.emit('duel:go', { arena: key, side: i, ring: 1 }); });
+        }, 3000);
+      }
     });
     socket.on('duel:ans', (d) => {
       const id = String((d && d.id) || ''), D = duels.get(id);
