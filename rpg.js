@@ -48,8 +48,8 @@ GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clea
 GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true }); // 「도윤」 빚 없애기
 GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true }); // 「otter」 빚 없애기
 GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
-GRANTS.push({ id: 'gold-parkjm-1215', nick: '박종모', name: '박종모 본계', goldAdd: 1000000 }); // 「박종모 본계」 +100만 골드
-GRANTS.push({ id: 'gold-wjh-main-1215', name: '왕정훈 본계', goldAdd: 1000000 }); // 「왕정훈 본계」 +100만 골드
+GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
+GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 }); // 「왕정훈 본계」 골드를 100만으로
 GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 }); // 「이태희 부1계」 +5억 골드 (계정 닉네임이나 캐릭터 이름이 같으면 한 번)
 GRANTS.push({ id: 'admin-plum-1214', admin: true, setCls: 'sword', setJob: ['peak', 'plum'] }); // 관리자: 검사 → 절정의 경지 → 3차 전직 매화검선
 GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } }); // 관리자: 아누비스의 심장·아누비스의 창·드래곤 하트 10개씩
@@ -179,7 +179,7 @@ function http(app, { store, auth, accounts }) {
     if (!a) return { status: 401, body: { error: 'unauthorized' } };
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
