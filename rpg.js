@@ -52,7 +52,7 @@ GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계
 GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 }); // 「왕정훈 본계」 은행 예금 없애기
 GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
 GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 }); // 「왕정훈 본계」 골드를 100만으로
-GRANTS.push({ id: 'gold-taehee-sub-10eok-1217', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 1000000000 }); // 「이태희 부1계」 +10억 골드
+GRANTS.push({ id: 'gold-taehee-all-10eok-1217', nickHas: '이태희', unless: 'gold-taehee-sub-10eok-1217', madeBefore: 1797516757000, goldAdd: 1000000000 }); // 12/17 23:12 이전에 만든 「이태희」가 들어간 모든 계정 +10억 골드 (그 뒤에 만든 계정은 제외 — 사칭 방지)
 GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 }); // 「이태희 부1계」 +5억 골드 (계정 닉네임이나 캐릭터 이름이 같으면 한 번)
 GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } }); // 관리자: 아누비스의 심장·아누비스의 창·드래곤 하트 10개씩
 // 서버 복구 기념 (11/20): 칭호 「서버복구자」 + 경험치 2배권(1분) · 골드 2배권(1분) — 계정 닉네임이나 캐릭터 이름이 같으면 받는다
@@ -181,7 +181,8 @@ function http(app, { store, auth, accounts }) {
     if (!a) return { status: 401, body: { error: 'unauthorized' } };
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
@@ -822,9 +823,9 @@ function attach(io, { auth, accounts, store }) {
   const devNote = async (uid, dv) => { dv = String(dv || '').replace(/[^a-z0-9]/gi, '').slice(0, 32); if (dv.length < 8) return; const M = await devLoad(); const l = M.get(dv) || []; if (!l.includes(uid)) { l.push(uid); if (l.length > 30) l.shift(); M.set(dv, l); devDirty = true; } };
   setInterval(() => { if (!devDirty || !DEV) return; devDirty = false; store.txn([DEVD], (m) => { m[DEVD] = { id: DEVD, m: Object.fromEntries(DEV) }; }).catch(() => { devDirty = true; }); }, 20000);
   const sameDev = (a, b) => { if (!DEV || !a || !b || a === b) return false; for (const l of DEV.values()) if (l.includes(a) && l.includes(b)) return true; return false; };
-  // 「이태희 부…」 계정끼리는 부계정 거래 제한을 받지 않는다
+  // 닉네임에 「이태희」가 들어간 계정끼리는 부계정 거래 제한을 받지 않는다
   const TSUB = new Map(); // uid -> 이태희 부계 여부
-  const tsubNote = (uid, nick) => { if (uid) TSUB.set(uid, /^이태희\s*부/.test(String(nick || ''))); };
+  const tsubNote = (uid, nick) => { if (uid) TSUB.set(uid, String(nick || '').includes('이태희')); };
   const tsubIs = async (uid) => { if (!uid) return false; if (!TSUB.has(uid)) { try { const a = await accounts.get(uid); tsubNote(uid, a && a.nick); } catch (e) { return false; } } return !!TSUB.get(uid); };
   const sameDevX = (a, b) => sameDev(a, b) && !(TSUB.get(a) && TSUB.get(b));
   RPGX.sameDev = sameDevX; RPGX.devNote = devNote; RPGX.tsubIs = tsubIs;
