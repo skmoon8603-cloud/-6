@@ -919,6 +919,7 @@ function attach(io, { auth, accounts, store }) {
         if (!hostOk(room) || byUid.get(hosts.get(room)).data.idle) { const o = byUid.get(hosts.get(room)); if (o && o !== socket && o.data.room === room) o.emit('host', { m: map, h: 0 }); hosts.set(room, uid); }
         socket.emit('host', { m: map, h: hosts.get(room) === uid ? 1 : 0, bd: bd(room) });
       }
+      socket.data.labor = d.lb ? 1 : 0; // 강제노동 중이면 거래 금지
       socket.data.pk = d.pk || PK_ALWAYS.has(cleanName(d.n)) ? 1 : 0; // 정해진 캐릭터는 PvP 항상 켬
       socket.data.p = [
         uid, cleanName(d.n) || socket.data.nick, word(d.r), word(d.c), word(d.j), Math.round(num(d.l, 1, 999)),
@@ -1064,6 +1065,8 @@ function attach(io, { auth, accounts, store }) {
         if (mine || gone || stale) { tEnd(id0, '거래가 끝났어요'); continue; }
         return socket.emit('tr:msg', '상대가 다른 사람과 거래 중이에요. 잠시 뒤에 다시 신청해 주세요');
       }
+      if (socket.data.labor) return socket.emit('tr:msg', '강제노동 중에는 거래할 수 없어요');
+      if (t.data.labor) return socket.emit('tr:msg', '상대가 강제노동 중이라 거래할 수 없어요');
       if (uid !== ADMIN_ID && sameDevX(uid, t.data.uid)) return socket.emit('tr:msg', '같은 기기에서 접속한 계정(부계정)끼리는 거래할 수 없어요');
       { const la = socket.data.p && socket.data.p[5], lb = t.data.p && t.data.p[5]; if (la && lb && Math.abs(la - lb) >= 60) return socket.emit('tr:msg', '레벨 차이가 60 이상이면 거래할 수 없어요'); }
       const id = Math.random().toString(36).slice(2, 9);
@@ -1075,6 +1078,7 @@ function attach(io, { auth, accounts, store }) {
       const id = String((d && d.id) || ''), T = trades.get(id); if (!T || T.b !== uid || T.ok) { if (d && d.yes) socket.emit('tr:msg', '그 거래 신청은 이미 끝났어요. 다시 신청해 달라고 해 주세요'); return; }
       if (!byUid.get(T.a) || byUid.get(T.a).data.room !== socket.data.room) { tEnd(id, ''); return socket.emit('tr:msg', '상대가 근처에 없어서 거래를 열 수 없어요'); }
       if (!d.yes) return tEnd(id, '상대가 거래를 거절했어요');
+      if (socket.data.labor || (byUid.get(T.a) && byUid.get(T.a).data.labor)) return tEnd(id, '강제노동 중에는 거래할 수 없어요');
       T.ok = true; T.t = Date.now();
       for (const u of [T.a, T.b]) { const q = byUid.get(u), o = byUid.get(u === T.a ? T.b : T.a); if (q) q.emit('tr:open', { id, op: (o && o.data.p && o.data.p[1]) || '?' }); }
     });
