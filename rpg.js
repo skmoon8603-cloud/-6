@@ -52,6 +52,7 @@ GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계
 GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 }); // 「왕정훈 본계」 은행 예금 없애기
 GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
 GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 }); // 「왕정훈 본계」 골드를 100만으로
+GRANTS.push({ id: 'gold-taehee-sub-10eok-1217', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 1000000000 }); // 「이태희 부1계」 +10억 골드
 GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 }); // 「이태희 부1계」 +5억 골드 (계정 닉네임이나 캐릭터 이름이 같으면 한 번)
 GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } }); // 관리자: 아누비스의 심장·아누비스의 창·드래곤 하트 10개씩
 // 서버 복구 기념 (11/20): 칭호 「서버복구자」 + 경험치 2배권(1분) · 골드 2배권(1분) — 계정 닉네임이나 캐릭터 이름이 같으면 받는다
@@ -646,6 +647,7 @@ function http(app, { store, auth, accounts }) {
   app.post('/api/rpg/auc/bid', wrap(async (req, uid) => {
     const b = req.body || {}; const id = String(b.id || ''); const amt = Math.round(num(b.amt, 1, 1e11));
     if (RPGX.devNote) await RPGX.devNote(uid, b.dv).catch(() => {});
+    if (RPGX.tsubIs) { await RPGX.tsubIs(uid); try { const d0 = await store.get(AUC); const r0 = d0 && d0.list && d0.list.find((x) => x.id === id); if (r0) await RPGX.tsubIs(r0.s); } catch (e) {} }
     if (limited('ab:' + uid, 30, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
     let err = '', prev = null, row = null;
     await store.txn([AUC], (m) => {
@@ -820,7 +822,12 @@ function attach(io, { auth, accounts, store }) {
   const devNote = async (uid, dv) => { dv = String(dv || '').replace(/[^a-z0-9]/gi, '').slice(0, 32); if (dv.length < 8) return; const M = await devLoad(); const l = M.get(dv) || []; if (!l.includes(uid)) { l.push(uid); if (l.length > 30) l.shift(); M.set(dv, l); devDirty = true; } };
   setInterval(() => { if (!devDirty || !DEV) return; devDirty = false; store.txn([DEVD], (m) => { m[DEVD] = { id: DEVD, m: Object.fromEntries(DEV) }; }).catch(() => { devDirty = true; }); }, 20000);
   const sameDev = (a, b) => { if (!DEV || !a || !b || a === b) return false; for (const l of DEV.values()) if (l.includes(a) && l.includes(b)) return true; return false; };
-  RPGX.sameDev = sameDev; RPGX.devNote = devNote;
+  // 「이태희 부…」 계정끼리는 부계정 거래 제한을 받지 않는다
+  const TSUB = new Map(); // uid -> 이태희 부계 여부
+  const tsubNote = (uid, nick) => { if (uid) TSUB.set(uid, /^이태희\s*부/.test(String(nick || ''))); };
+  const tsubIs = async (uid) => { if (!uid) return false; if (!TSUB.has(uid)) { try { const a = await accounts.get(uid); tsubNote(uid, a && a.nick); } catch (e) { return false; } } return !!TSUB.get(uid); };
+  const sameDevX = (a, b) => sameDev(a, b) && !(TSUB.get(a) && TSUB.get(b));
+  RPGX.sameDev = sameDevX; RPGX.devNote = devNote; RPGX.tsubIs = tsubIs;
   const raidPend = new Map(); // 파티 id -> 레이드 준비 중
   const parties = new Map(); // 파티 id -> { lead, m: [uid...] }  (최대 4명)
   const partyOf = (u) => { for (const [id, T] of parties) if (T.m.includes(u)) return id; return null; };
@@ -858,7 +865,7 @@ function attach(io, { auth, accounts, store }) {
       if (!a) return next(new Error('unauthorized'));
       await sancLoad(store); const bl = banLeft(s.uid); if (bl) return next(new Error('banned:' + leftTxt(bl)));
       await schoolLoad(store); const se = schoolBlocked(s.uid); if (se) return next(new Error('school:' + se));
-      socket.data.uid = s.uid; socket.data.nick = a.nick;
+      socket.data.uid = s.uid; socket.data.nick = a.nick; tsubNote(s.uid, a.nick);
       try { const d = await store.get(docId(s.uid)); socket.data.dkOk = DK_NAMES.has(a.nick) || !!(d && d.save && DK_NAMES.has(d.save.name)); } catch (e) { socket.data.dkOk = false; }
       next();
     } catch (e) { next(new Error('server_error')); }
@@ -1057,7 +1064,7 @@ function attach(io, { auth, accounts, store }) {
         if (mine || gone || stale) { tEnd(id0, '거래가 끝났어요'); continue; }
         return socket.emit('tr:msg', '상대가 다른 사람과 거래 중이에요. 잠시 뒤에 다시 신청해 주세요');
       }
-      if (uid !== ADMIN_ID && sameDev(uid, t.data.uid)) return socket.emit('tr:msg', '같은 기기에서 접속한 계정(부계정)끼리는 거래할 수 없어요');
+      if (uid !== ADMIN_ID && sameDevX(uid, t.data.uid)) return socket.emit('tr:msg', '같은 기기에서 접속한 계정(부계정)끼리는 거래할 수 없어요');
       { const la = socket.data.p && socket.data.p[5], lb = t.data.p && t.data.p[5]; if (la && lb && Math.abs(la - lb) >= 60) return socket.emit('tr:msg', '레벨 차이가 60 이상이면 거래할 수 없어요'); }
       const id = Math.random().toString(36).slice(2, 9);
       trades.set(id, { a: uid, b: t.data.uid, off: {}, lk: new Set(), ok: false, t: Date.now() });
