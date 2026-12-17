@@ -52,7 +52,6 @@ GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계
 GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 }); // 「왕정훈 본계」 은행 예금 없애기
 GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
 GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 }); // 「왕정훈 본계」 골드를 100만으로
-GRANTS.push({ id: 'gold-taehee-all-10eok-1217', nickHas: '이태희', unless: 'gold-taehee-sub-10eok-1217', madeBefore: 1797516757000, goldAdd: 1000000000 }); // 12/17 23:12 이전에 만든 「이태희」가 들어간 모든 계정 +10억 골드 (그 뒤에 만든 계정은 제외 — 사칭 방지)
 GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 }); // 「이태희 부1계」 +5억 골드 (계정 닉네임이나 캐릭터 이름이 같으면 한 번)
 GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } }); // 관리자: 아누비스의 심장·아누비스의 창·드래곤 하트 10개씩
 // 서버 복구 기념 (11/20): 칭호 「서버복구자」 + 경험치 2배권(1분) · 골드 2배권(1분) — 계정 닉네임이나 캐릭터 이름이 같으면 받는다
