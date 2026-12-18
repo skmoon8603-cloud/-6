@@ -815,6 +815,7 @@ function attach(io, { auth, accounts, store }) {
   GIFT.fn = (uid, g) => { const o = byUid.get(uid); if (!o) return 0; o.emit('gift', g); return 1; };
   TAKE.fn = (uid) => { const o = byUid.get(uid); if (!o) return 0; o.emit('takeover'); return 1; };
   const duels = new Map(); let pend = []; let lobbies = []; const pads = new Map(); // 마을 결투장 발판: ch → { 0: uid, 1: uid, tm } // 결투 신청 · 1:다수 결투 대기실
+  const CERR_LAST = new Map(); // 게임 화면 오류 알림 (사람마다 1분에 한 번)
   const trades = new Map(); // 거래
   // ===== 부계정 막기: 같은 기기(브라우저)에서 접속한 적 있는 계정끼리는 거래·경매를 못 한다 =====
   const DEVD = '__devs'; let DEV = null, devDirty = false;
@@ -919,7 +920,7 @@ function attach(io, { auth, accounts, store }) {
         if (!hostOk(room) || byUid.get(hosts.get(room)).data.idle) { const o = byUid.get(hosts.get(room)); if (o && o !== socket && o.data.room === room) o.emit('host', { m: map, h: 0 }); hosts.set(room, uid); }
         socket.emit('host', { m: map, h: hosts.get(room) === uid ? 1 : 0, bd: bd(room) });
       }
-      socket.data.labor = d.lb ? 1 : 0; // 강제노동 중이면 거래 금지
+      socket.data.labor = Math.round(num(d.lb, 0, 1e13)); // 강제노동 중이면 남은 빚 (0이면 노동 아님) · 거래 금지, 보석 대상
       socket.data.pk = d.pk || PK_ALWAYS.has(cleanName(d.n)) ? 1 : 0; // 정해진 캐릭터는 PvP 항상 켬
       socket.data.p = [
         uid, cleanName(d.n) || socket.data.nick, word(d.r), word(d.c), word(d.j), Math.round(num(d.l, 1, 999)),
@@ -941,8 +942,8 @@ function attach(io, { auth, accounts, store }) {
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
     });
     socket.on('cerr', (d) => { // 게임 화면에서 난 오류를 관리자 알림에 남긴다 (버그 찾기용)
-      const k = 'cerr:' + uid, l = alertLast.get(k) || 0; if (Date.now() - l < 60e3) return; alertLast.set(k, Date.now());
-      const msg = String((d && d.m) || '').slice(0, 300); if (!msg) return; alertAdd([{ u: uid, n: socket.data.nick || '?', k: 'err', msg: '🐞 ' + msg + ' (v' + socket.data.v + ')', t: Date.now() }]).catch(() => {});
+      const k = 'cerr:' + uid, l = CERR_LAST.get(k) || 0; if (Date.now() - l < 60e3) return; CERR_LAST.set(k, Date.now());
+      const msg = String((d && d.m) || '').slice(0, 300); if (!msg || !ALERT.add) return; ALERT.add([{ u: uid, n: socket.data.nick || '?', k: 'err', msg: '🐞 ' + msg + ' (v' + socket.data.v + ')', t: Date.now() }]).catch(() => {});
     });
     // 손님 화면에 몇 초째 몬스터 소식이 없다: 방장이 멈췄으면 신고한 사람이 방장을 맡고, 방장 정보를 놓쳤으면 다시 알려 준다 (피가 안 줄고 안 보이는 보스 문제)
     let hdT = 0;
@@ -1073,6 +1074,19 @@ function attach(io, { auth, accounts, store }) {
       trades.set(id, { a: uid, b: t.data.uid, off: {}, lk: new Set(), ok: false, t: Date.now() });
       t.emit('tr:ask', { id, from: uid, op: (socket.data.p && socket.data.p[1]) || socket.data.nick });
       socket.emit('tr:msg', '거래를 신청했어요. 상대의 대답을 기다리는 중…');
+    });
+    // 보석: 경찰에게 보석금(남은 빚의 1.5배)을 내면 강제노동 중인 사람을 풀어 준다
+    socket.on('bail:list', () => {
+      const L = []; for (const q of byUid.values()) { if (q === socket || !q.data.labor || q.data.ch !== socket.data.ch) continue; const dbt = q.data.labor; L.push({ u: q.data.uid, n: (q.data.p && q.data.p[1]) || q.data.nick || '?', d: dbt, b: Math.ceil(dbt * 1.5) }); }
+      socket.emit('bail:list', { list: L.slice(0, 20) });
+    });
+    socket.on('bail:pay', (d) => {
+      const to = String((d && d.to) || ''), amt = Math.round(num(d && d.amt, 0, 1e14)), q = byUid.get(to);
+      if (!q || q === socket || !q.data.labor || q.data.ch !== socket.data.ch) return socket.emit('bail:fail', { msg: '그 사람은 이미 풀려났거나 접속을 끊었어요. 보석금은 돌려받았어요' });
+      if (amt < Math.ceil(q.data.labor * 1.5)) return socket.emit('bail:fail', { msg: '그 사이 빚이 늘어서 보석금이 모자라요. 보석금은 돌려받았어요' });
+      q.data.labor = 0;
+      q.emit('bail:free', { by: (socket.data.p && socket.data.p[1]) || socket.data.nick || '누군가' });
+      socket.emit('bail:ok', {});
     });
     socket.on('tr:ans', (d) => {
       const id = String((d && d.id) || ''), T = trades.get(id); if (!T || T.b !== uid || T.ok) { if (d && d.yes) socket.emit('tr:msg', '그 거래 신청은 이미 끝났어요. 다시 신청해 달라고 해 주세요'); return; }
