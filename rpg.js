@@ -1144,8 +1144,8 @@ function attach(io, { auth, accounts, store }) {
       try { if (JSON.stringify(d).length > (d.k === 'sk' ? 7000 : 2500)) return; } catch (e) { return; }
       if (d.k === 'hit') { if (amHost()) return; const h = byUid.get(hosts.get(m)); if (h && h.data.room === m) { d.from = uid; h.emit('ev', d); } }
       else if (d.k === 'kill' || d.k === 'ep') { if (amHost()) { if (d.k === 'kill' && d.bs) bossDead.set(m, Date.now()); socket.to('m:' + m).emit('ev', d); } }
-      else if (d.k === 'pvh') { const t = byUid.get(String(d.to)); if (!m.startsWith('arena') && !(socket.data.pk && t && t.data.pk)) return; if (t && t.data.room === m) { d.from = uid; t.emit('ev', d); } } // 결투: 상대에게 피해
-      else if (d.k === 'pvend') { if (m.startsWith('arena')) socket.to('m:' + m).emit('ev', { k: 'pvend', from: uid }); } // 결투: 내가 졌다
+      else if (d.k === 'pvh') { const t = byUid.get(String(d.to)); if (!String(socket.data.map || '').startsWith('arena') && !(socket.data.pk && t && t.data.pk)) return; if (t && t.data.room === m) { d.from = uid; t.emit('ev', d); } } // 결투: 상대에게 피해
+      else if (d.k === 'pvend') { if (String(socket.data.map || '').startsWith('arena')) socket.to('m:' + m).emit('ev', { k: 'pvend', from: uid }); } // 결투: 내가 졌다
       else if (d.k === 'sk') { d.from = uid; socket.to('m:' + m).volatile.emit('ev', d); } // 다른 사람에게 내 스킬 연출 보여주기
       else if (d.k === 'bf') { if (amHost()) socket.to('m:' + m).emit('ev', d); } // 보스 예고 표시·피하기 버튼을 같은 맵 사람들에게
       else if (d.k === 'gr') { socket.to('m:' + m).volatile.emit('ev', d); }
