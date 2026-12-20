@@ -30,7 +30,8 @@ const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon'; // 관리자 계정 (모든
 const isAdmin = (id) => id === ADMIN_ID;
 // 삭제된 캐릭터가 보관함에 남아 있어도 화면에는 내려가지 않게 거른다
 const knownInv = (inv) => { const o = {}; for (const k in inv || {}) if (C.BY_ID[k]) o[k] = inv[k]; return o; };
-const nickOf = (a) => (a.nickSet && a.nick ? a.nick : a.id.startsWith('u-') ? a.id.slice(2) : a.nick || 'PLAYER'); // 직접 바꾼 닉네임이 있으면 그것, 없으면 아이디
+const nickOf0 = (a) => (a.nickSet && a.nick ? a.nick : a.id.startsWith('u-') ? a.id.slice(2) : a.nick || 'PLAYER');
+const nickOf = (a) => { const n = nickOf0(a); return require('./profanity').nameBad(n) ? '모험가' : n; }; // 욕설·정치인·비하 닉네임은 「모험가」로 // 직접 바꾼 닉네임이 있으면 그것, 없으면 아이디
 
 const STAKES = [0, 1000, 2000, 5000, 10000];
 const MAX_BAL = 1e9;
@@ -67,6 +68,7 @@ class Accounts {
   async register(username, password, legacyToken) {
     const u = normUser(username);
     if (!validUser(u)) return { error: 'bad_username' };
+    if (require('./profanity').nameBad(u)) return { error: 'bad_name' };
     if (typeof password !== 'string' || password.length < 6 || password.length > 64) return { error: 'bad_password' };
     const salt = crypto.randomBytes(16);
     const hash = (await scrypt(password, salt)).toString('base64');
@@ -140,6 +142,7 @@ class Accounts {
 
   /** 닉네임 변경 (아이디는 그대로). 2~12자, 다른 사람의 닉네임/아이디와 겹치면 안 되고, 30초에 한 번만 바꿀 수 있다. */
   async setNick(id, raw) {
+    if (require('./profanity').nameBad(raw)) return { error: 'bad_name' };
     const nick = cleanNick(raw);
     if (nick.length < 2) return { error: 'invalid' };
     const low = nick.toLowerCase();

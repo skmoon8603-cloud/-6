@@ -76,7 +76,7 @@ const word = (v) => (typeof v === 'string' && /^[a-z]{1,10}$/.test(v) ? v : '');
 const itemId = (v) => (typeof v === 'string' && /^[a-z0-9_]{1,14}$/.test(v) ? v : '');
 const PROF = require('./profanity');
 const cleanChat = (t) => PROF.clean(String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60));
-const cleanName = (n) => PROF.clean(String(n || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 8));
+const cleanName = (n) => { const t = String(n || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 8); return PROF.nameBad(t) ? '모험가' : t; }; // 욕설·정치인·비하 이름은 「모험가」로
 
 const hits = new Map();
 function limited(key, max, windowMs) {
@@ -921,6 +921,7 @@ function attach(io, { auth, accounts, store }) {
         socket.emit('host', { m: map, h: hosts.get(room) === uid ? 1 : 0, bd: bd(room) });
       }
       socket.data.labor = Math.round(num(d.lb, 0, 1e13)); // 강제노동 중이면 남은 빚 (0이면 노동 아님) · 거래 금지, 보석 대상
+      if (d.n && PROF.nameBad(String(d.n)) && !socket.data.rnSent) { socket.data.rnSent = 1; socket.emit('rename', { n: '모험가' }); }
       socket.data.pk = d.pk || PK_ALWAYS.has(cleanName(d.n)) ? 1 : 0; // 정해진 캐릭터는 PvP 항상 켬
       socket.data.p = [
         uid, cleanName(d.n) || socket.data.nick, word(d.r), word(d.c), word(d.j), Math.round(num(d.l, 1, 999)),
