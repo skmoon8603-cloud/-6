@@ -198,7 +198,6 @@ function http(app, { store, auth, accounts }) {
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
       if (save.flags && typeof save.flags === 'object') delete save.flags.admin;
-      if (landCost(save.land) > 1e8) landSeize(uid, save, 'save');
     }
     if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
     const id = docId(uid), t = Date.now();
@@ -228,8 +227,10 @@ function http(app, { store, auth, accounts }) {
     alertAdd([{ u: uid, n: nm, k: 'landx', msg: `🟫 밭 압수: ${L}평 (밭값 ${cost.toLocaleString()}G · 1억 초과)`, t: Date.now() }]).catch(() => {});
     if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === uid) s2.emit('landx', { land: L }); } catch (e) {}
   }
-  // 서버가 켜질 때 한 번: 접속하지 않은 사람까지 모두 검사
+  // 딱 한 번만 (12/21): 그때 밭값 1억이 넘던 사람 — 이후로는 1억 넘어도 괜찮음
   setTimeout(async () => { try {
+    const once = await store.get('__landx_once').catch(() => null); if (once) return;
+    await store.txn(['__landx_once'], (m) => { m['__landx_once'] = { id: '__landx_once', at: Date.now() }; });
     const ids = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.uid !== ADMIN_ID && d.save && landCost(d.save.land) > 1e8).map((d) => d.id);
     for (const id of ids) await store.txn([id], (m) => { const d = m[id]; if (!d || !d.save || landCost(d.save.land) <= 1e8) return; landSeize(d.uid, d.save, 'boot'); d.t = Date.now(); d.sid = 'landx'; });
     if (ids.length) console.log('[rpg] 밭 압수', ids.length, '명');
@@ -601,7 +602,6 @@ function http(app, { store, auth, accounts }) {
     for (const d of await store.listAll()) {
       if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || d.uid === uid || !d.save || typeof d.save !== 'object') continue;
       const h = d.save.home; if (!h || typeof h !== 'object' || !HOUSE_T.has(h.t) || !d.save.flags || !d.save.flags.homeRef1) continue;
-      if (RPGX.devSame && await RPGX.devSame(uid, d.uid)) return { status: 409, body: { error: 'one', n: cleanName(d.save.name) || '모험가' } }; // 1인당 집 하나 (같은 기기의 다른 계정에 집이 있으면 못 세움 · 관리자도)
       others.push({ x: num(h.x, 0, 200000), y: num(h.y, 0, 200000), n: cleanName(d.save.name) || '모험가', u: d.uid });
     }
     const now = Date.now();
