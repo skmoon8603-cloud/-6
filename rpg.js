@@ -198,6 +198,7 @@ function http(app, { store, auth, accounts }) {
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
       if (save.flags && typeof save.flags === 'object') delete save.flags.admin;
+      if (landCost(save.land) > 1e8) landSeize(uid, save, 'save');
     }
     if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
     const id = docId(uid), t = Date.now();
@@ -216,6 +217,24 @@ function http(app, { store, auth, accounts }) {
     return { body: { ok: true, t } };
   }));
 
+  // ===== 밭 압수: 밭(땅) 값이 모두 1억 G를 넘으면 밭 전부 압수 (관리자 제외) =====
+  const landCost = (L) => { L = Math.max(0, Math.min(200, Math.floor(+L || 0))); return 20000 * (Math.pow(1.5, L) - 1); }; // 첫 땅 1만, 살 때마다 1.5배
+  const LSZ = '__seize_land';
+  function landSeize(uid, save, why) {
+    const L = Math.floor(+save.land || 0), cost = Math.round(landCost(L)), nm = cleanName(save.name) || '?';
+    const bk = { at: Date.now(), uid, name: nm, land: L, cost, farm: save.farm, why };
+    save.land = 0; save.farm = [];
+    store.txn([LSZ], (m) => { const d = m[LSZ] || { id: LSZ, list: [] }; d.list = (d.list || []).concat([bk]).slice(-500); m[LSZ] = d; }).catch(() => {});
+    alertAdd([{ u: uid, n: nm, k: 'landx', msg: `🟫 밭 압수: ${L}평 (밭값 ${cost.toLocaleString()}G · 1억 초과)`, t: Date.now() }]).catch(() => {});
+    if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === uid) s2.emit('landx', { land: L }); } catch (e) {}
+  }
+  // 서버가 켜질 때 한 번: 접속하지 않은 사람까지 모두 검사
+  setTimeout(async () => { try {
+    const ids = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.uid !== ADMIN_ID && d.save && landCost(d.save.land) > 1e8).map((d) => d.id);
+    for (const id of ids) await store.txn([id], (m) => { const d = m[id]; if (!d || !d.save || landCost(d.save.land) <= 1e8) return; landSeize(d.uid, d.save, 'boot'); d.t = Date.now(); d.sid = 'landx'; });
+    if (ids.length) console.log('[rpg] 밭 압수', ids.length, '명');
+  } catch (e) { console.error('[rpg] 밭 압수 실패', e && e.message); } }, 15000);
+  app.get('/api/rpg/admin/landx', wrap(async (req, uid) => { if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } }; const d = await store.get(LSZ).catch(() => null); return { body: { list: (d && d.list) || [] } }; }));
   // ===== 의심 기록: 저장할 때 이전 저장과 비교해서 말이 안 되게 늘어난 값을 잡는다 =====
   const ALD = '__alerts', alertLast = new Map();
   const wealth = (s) => Math.max(0, +s.gold || 0) + Math.max(0, +(s.bank && s.bank.dep) || 0);
@@ -582,6 +601,7 @@ function http(app, { store, auth, accounts }) {
     for (const d of await store.listAll()) {
       if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || d.uid === uid || !d.save || typeof d.save !== 'object') continue;
       const h = d.save.home; if (!h || typeof h !== 'object' || !HOUSE_T.has(h.t) || !d.save.flags || !d.save.flags.homeRef1) continue;
+      if (RPGX.devSame && await RPGX.devSame(uid, d.uid)) return { status: 409, body: { error: 'one', n: cleanName(d.save.name) || '모험가' } }; // 1인당 집 하나 (같은 기기의 다른 계정에 집이 있으면 못 세움 · 관리자도)
       others.push({ x: num(h.x, 0, 200000), y: num(h.y, 0, 200000), n: cleanName(d.save.name) || '모험가', u: d.uid });
     }
     const now = Date.now();
@@ -830,7 +850,7 @@ function attach(io, { auth, accounts, store }) {
   const tsubNote = (uid, nick) => { if (uid) TSUB.set(uid, String(nick || '').includes('이태희')); };
   const tsubIs = async (uid) => { if (!uid) return false; if (!TSUB.has(uid)) { try { const a = await accounts.get(uid); tsubNote(uid, a && a.nick); } catch (e) { return false; } } return !!TSUB.get(uid); };
   const sameDevX = (a, b) => sameDev(a, b) && !(TSUB.get(a) && TSUB.get(b));
-  RPGX.sameDev = sameDevX; RPGX.devNote = devNote; RPGX.tsubIs = tsubIs;
+  RPGX.sameDev = sameDevX; RPGX.devNote = devNote; RPGX.devSame = async (a, b) => { try { await devLoad(); } catch (e) {} return sameDev(a, b); }; RPGX.tsubIs = tsubIs;
   const raidPend = new Map(); // 파티 id -> 레이드 준비 중
   const parties = new Map(); // 파티 id -> { lead, m: [uid...] }  (최대 4명)
   const partyOf = (u) => { for (const [id, T] of parties) if (T.m.includes(u)) return id; return null; };
