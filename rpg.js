@@ -48,6 +48,8 @@ GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clea
 GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true }); // 「도윤」 빚 없애기
 GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true }); // 「otter」 빚 없애기
 GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
+GRANTS.push({ id: 'aq-fallen-taehee-fan-1220', name: '태희형 바라기', aqClear: 'fallen' }); // 타락천사를 잡았는데 퀘스트가 안 깨진 계정
+GRANTS.push({ id: 'aq-fallen-taehee-fan2-1220', name: '태희형 바리기', aqClear: 'fallen' });
 GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계', setDep: 0 }); // 「박종모 본계」 은행 예금 없애기
 GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 }); // 「왕정훈 본계」 은행 예금 없애기
 GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
@@ -181,7 +183,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
