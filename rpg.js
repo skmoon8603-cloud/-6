@@ -227,31 +227,36 @@ function http(app, { store, auth, accounts }) {
     alertAdd([{ u: uid, n: nm, k: 'landx', msg: `🟫 밭 압수: ${L}평 (밭값 ${cost.toLocaleString()}G · 1억 초과)`, t: Date.now() }]).catch(() => {});
     if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === uid) s2.emit('landx', { land: L }); } catch (e) {}
   }
-  // 딱 한 번만 (12/21): 밭은 4억 G어치(24평)까지만 남긴다 — 이미 압수된 사람은 24평까지 돌려주고, 아직 안 된 사람은 24평으로 줄인다 (관리자 제외)
-  const LAND_KEEP = 24; // 20000*(1.5^24-1) ≈ 3.37억, 25평은 5억이 넘음
+  // 딱 한 번만 (12/21): 압수된 사람 중 밭값이 4억 G 이하(24평 이하)인 사람만 압수 전 밭을 전부 돌려준다. 4억이 넘던 사람은 압수 그대로.
+  // (잠깐 올라갔던 「24평으로 정리」가 이미 돌았다면 그것도 되돌린다: 압수된 4억 초과는 다시 0평, 압수 안 됐는데 24평으로 줄어든 사람은 원래 평수로)
+  const LAND_OK = 4e8;
   setTimeout(async () => { try {
-    const once = await store.get('__landx2_once').catch(() => null); if (once) return;
-    await store.txn(['__landx2_once'], (m) => { m['__landx2_once'] = { id: '__landx2_once', at: Date.now() }; });
-    const bk = await store.get(LSZ).catch(() => null), back = new Map();
-    for (const e of (bk && bk.list) || []) if (e && e.uid && e.land > 0) back.set(e.uid, e); // 사람마다 마지막 압수 기록
+    const once = await store.get('__landx3_once').catch(() => null); if (once) return;
+    await store.txn(['__landx3_once'], (m) => { m['__landx3_once'] = { id: '__landx3_once', at: Date.now() }; });
+    const bk = await store.get(LSZ).catch(() => null), seized = new Map();
+    for (const e of (bk && bk.list) || []) if (e && e.uid && e.land > 0) seized.set(e.uid, e);
+    const cut = new Map(); // landx2 가 줄인 사람 (압수 안 된 사람): 알림 기록에서 원래 평수를 찾는다
+    const al = await store.get(ALD).catch(() => null);
+    for (const a of (al && al.list) || []) { const mm = a && a.k === 'landx' && /밭 정리: (\d+)평 → 24평/.exec(a.msg || ''); if (mm && !seized.has(a.u)) cut.set(a.u, +mm[1]); }
     const done = [];
     for (const d0 of await store.listAll()) {
       if (!d0 || typeof d0.id !== 'string' || !d0.id.startsWith('__rpg:') || d0.uid === ADMIN_ID || !d0.save) continue;
-      const e = back.get(d0.uid), cur = Math.floor(+d0.save.land || 0);
-      if (!(e && cur < Math.min(e.land, LAND_KEEP)) && !(cur > LAND_KEEP)) continue;
+      const e = seized.get(d0.uid), cL = cut.get(d0.uid);
+      if (!e && !cL) continue;
       await store.txn([d0.id], (m) => {
-        const d = m[d0.id]; if (!d || !d.save) return; const S = d.save, c = Math.floor(+S.land || 0); let L, farm;
-        if (e && c < Math.min(e.land, LAND_KEEP)) { L = Math.min(e.land, LAND_KEEP); farm = (Array.isArray(e.farm) ? e.farm : []).slice(0, L); }
-        else if (c > LAND_KEEP) { L = LAND_KEEP; farm = (Array.isArray(S.farm) ? S.farm : []).slice(0, L); }
-        else return;
-        S.land = L; S.farm = farm; d.t = Date.now(); d.sid = 'landx2';
-        done.push({ u: d.uid, n: cleanName(S.name) || '?', from: e ? e.land : c, to: L });
-        if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === d.uid) s2.emit('landset', { land: L, farm }); } catch (x) {}
+        const d = m[d0.id]; if (!d || !d.save) return; const S = d.save, c = Math.floor(+S.land || 0); let L, farm, why;
+        if (e && landCost(e.land) <= LAND_OK) { if (c >= e.land) return; L = e.land; farm = Array.isArray(e.farm) ? e.farm.slice(0, L) : []; why = '돌려줌'; }
+        else if (e) { if (c === 0) return; L = 0; farm = []; why = '4억 초과라 압수 유지'; }
+        else { if (c >= cL) return; L = cL; farm = (Array.isArray(S.farm) ? S.farm : []).slice(0, L); why = '줄었던 밭 원래대로'; }
+        while (farm.length < L) farm.push(null);
+        S.land = L; S.farm = farm; d.t = Date.now(); d.sid = 'landx3';
+        done.push({ u: d.uid, n: cleanName(S.name) || '?', msg: `🟫 밭 ${why}: ${c}평 → ${L}평` + (e ? ` (압수 당시 ${e.land}평 · ${Math.round(landCost(e.land)).toLocaleString()}G)` : '') });
+        if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === d.uid) s2.emit('landset', { land: L, farm, why }); } catch (x) {}
       });
     }
-    if (done.length) alertAdd(done.map((q) => ({ u: q.u, n: q.n, k: 'landx', msg: `🟫 밭 정리: ${q.from}평 → ${q.to}평 (4억 G어치까지 돌려줌)`, t: Date.now() }))).catch(() => {});
-    console.log('[rpg] 밭 정리', done.length, '명');
-  } catch (e) { console.error('[rpg] 밭 정리 실패', e && e.message); } }, 15000);
+    if (done.length) alertAdd(done.map((q) => ({ u: q.u, n: q.n, k: 'landx', msg: q.msg, t: Date.now() }))).catch(() => {});
+    console.log('[rpg] 밭 돌려주기', done.length, '명');
+  } catch (e) { console.error('[rpg] 밭 돌려주기 실패', e && e.message); } }, 20000);
   app.get('/api/rpg/admin/landx', wrap(async (req, uid) => { if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } }; const d = await store.get(LSZ).catch(() => null); return { body: { list: (d && d.list) || [] } }; }));
   // ===== 의심 기록: 저장할 때 이전 저장과 비교해서 말이 안 되게 늘어난 값을 잡는다 =====
   const ALD = '__alerts', alertLast = new Map();
