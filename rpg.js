@@ -48,6 +48,7 @@ GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clea
 GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true }); // 「도윤」 빚 없애기
 GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true }); // 「otter」 빚 없애기
 GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
+GRANTS.push({ id: 'gone13-taehee-sub1-1221', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 22772589, mats: { dheart: 11, aheart: 11, yeye: 11 } }); // 9단계 무기 +13 환불 차액 (실패 포함 − 성공만)
 GRANTS.push({ id: 'aq-fallen-taehee-fan-1220', name: '태희형 바라기', aqClear: 'fallen' }); // 타락천사를 잡았는데 퀘스트가 안 깨진 계정
 GRANTS.push({ id: 'aq-fallen-taehee-fan2-1220', name: '태희형 바리기', aqClear: 'fallen' });
 GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계', setDep: 0 }); // 「박종모 본계」 은행 예금 없애기
