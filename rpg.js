@@ -252,6 +252,25 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 타락천사 무기를 아직 가진 계정 없음 (이미 다 접속해서 환불됨)', t: Date.now() });
     if (ALERT.add) await ALERT.add(out);
   } catch (e) { console.error('gone scan', e); } }, 9000);
+  // 한 번만 (2): 세이브 말고 다른 기록(경매·백업·압수 백업·지급 기록·알림 등)에 남은 타락천사 무기 흔적 찾기
+  setTimeout(async () => { try {
+    if (await store.get('__gone_scan2_once').catch(() => null)) return;
+    await store.txn(['__gone_scan2_once'], (m) => { m['__gone_scan2_once'] = { id: '__gone_scan2_once', at: Date.now() }; });
+    const RX = /w_(?:sword|miner|mage|archer|ranger|msword|ninja|spirit)9|타락천사의 대검|타락천사의 곡괭이|마왕의 지팡이|악마 날개 장궁|지옥불 캐논|마신의 마검|악마 발톱 쿠나이|악마 정령의 홀/g;
+    const out = [], nameOf = new Map();
+    const all = await store.listAll();
+    for (const d of all) if (d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save) nameOf.set(d.uid, cleanName(d.save.name) || '모험가');
+    for (const d of all) {
+      if (!d || typeof d.id !== 'string' || !d.id.startsWith('__') || d.id.startsWith('__rpg:') || d.id.startsWith('__gone_')) continue;
+      const txt = JSON.stringify(d); if (!RX.test(txt)) continue; RX.lastIndex = 0;
+      const hits = new Map(); // 문서 안에서 무기 흔적 근처의 계정 id 를 찾는다
+      const walk = (o, owner) => { if (!o || typeof o !== 'object') return; const own = o.uid || o.u || o.s || o.b || owner; for (const k in o) { const v = o[k]; if (typeof v === 'string') { RX.lastIndex = 0; const mm = v.match(RX); if (mm) { const key = String(own || '?'); hits.set(key, (hits.get(key) || new Set())); mm.forEach((x) => hits.get(key).add(x)); } } else walk(v, own); } };
+      walk(d, d.uid || (d.id.match(/^__[a-z]+:(.+)$/) || [])[1]);
+      for (const [u, set] of hits) out.push({ u, n: nameOf.get(u) || u, k: 'gone', msg: '📦 기록(' + d.id.slice(0, 30) + ')에 타락천사 무기 흔적: ' + [...set].slice(0, 5).join(', '), t: Date.now() });
+    }
+    if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 다른 기록에서도 타락천사 무기 흔적 없음', t: Date.now() });
+    if (ALERT.add) await ALERT.add(out.slice(0, 80));
+  } catch (e) { console.error('gone scan2', e); } }, 12000);
   const LAND_OK = 4e8;
   setTimeout(async () => { try {
     const once = await store.get('__landx3_once').catch(() => null); if (once) return;
