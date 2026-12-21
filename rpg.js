@@ -238,6 +238,20 @@ function http(app, { store, auth, accounts }) {
   }
   // 딱 한 번만 (12/21): 압수된 사람 중 밭값이 4억 G 이하(24평 이하)인 사람만 압수 전 밭을 전부 돌려준다. 4억이 넘던 사람은 압수 그대로.
   // (잠깐 올라갔던 「24평으로 정리」가 이미 돌았다면 그것도 되돌린다: 압수된 4억 초과는 다시 0평, 압수 안 됐는데 24평으로 줄어든 사람은 원래 평수로)
+  // 한 번만: 아직 접속 안 해서 타락천사(9단계 악마) 무기를 그대로 가진 사람 목록을 관리자 알림에 남긴다
+  setTimeout(async () => { try {
+    if (await store.get('__gone_scan_once').catch(() => null)) return;
+    await store.txn(['__gone_scan_once'], (m) => { m['__gone_scan_once'] = { id: '__gone_scan_once', at: Date.now() }; });
+    const G = /^w_[a-z]+9$/, out = [];
+    for (const d of await store.listAll()) {
+      if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || !d.save) continue;
+      const S = d.save, hit = [];
+      for (const e of [...Object.values(S.eq || {}), ...(Array.isArray(S.bag) ? S.bag : [])]) if (e && typeof e.id === 'string' && G.test(e.id)) hit.push(e.id + ' +' + (e.plus | 0));
+      if (hit.length) out.push({ u: d.uid, n: cleanName(S.name) || '모험가', k: 'gone', msg: '📦 타락천사 무기 보유(아직 미접속): ' + hit.join(', '), t: Date.now() });
+    }
+    if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 타락천사 무기를 아직 가진 계정 없음 (이미 다 접속해서 환불됨)', t: Date.now() });
+    if (ALERT.add) await ALERT.add(out);
+  } catch (e) { console.error('gone scan', e); } }, 9000);
   const LAND_OK = 4e8;
   setTimeout(async () => { try {
     const once = await store.get('__landx3_once').catch(() => null); if (once) return;
@@ -994,6 +1008,11 @@ function attach(io, { auth, accounts, store }) {
       ];
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
+    });
+    socket.on('gone', (d) => { // 타락천사(9단계 악마) 무기 환불 기록 → 관리자 알림
+      if (!ALERT.add || socket.data.goneSent) return; socket.data.goneSent = 1;
+      const msg = String((d && d.m) || '').slice(0, 300); if (!msg) return;
+      ALERT.add([{ u: uid, n: socket.data.nick || '?', k: 'gone', msg: '📦 타락천사 무기 환불: ' + msg, t: Date.now() }]).catch(() => {});
     });
     socket.on('cerr', (d) => { // 게임 화면에서 난 오류를 관리자 알림에 남긴다 (버그 찾기용)
       const k = 'cerr:' + uid, l = CERR_LAST.get(k) || 0; if (Date.now() - l < 60e3) return; CERR_LAST.set(k, Date.now());
