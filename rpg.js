@@ -271,6 +271,24 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 다른 기록에서도 타락천사 무기 흔적 없음', t: Date.now() });
     if (ALERT.add) await ALERT.add(out.slice(0, 80));
   } catch (e) { console.error('gone scan2', e); } }, 12000);
+  // 한 번만 (3): 천상 지역에 가 본 사람 목록 (타락천사 무기 후보) · 지금 무기·관련 재료 수와 함께
+  setTimeout(async () => { try {
+    if (await store.get('__gone_scan3_once').catch(() => null)) return;
+    await store.txn(['__gone_scan3_once'], (m) => { m['__gone_scan3_once'] = { id: '__gone_scan3_once', at: Date.now() }; });
+    const rows = [];
+    for (const d of await store.listAll()) {
+      if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || !d.save) continue;
+      const S = d.save, F = S.flags || {}; if (!F.w2) continue;
+      const M = S.mats || {}, w = S.eq && S.eq.weapon, aq = S.aq && Number.isFinite(+S.aq.i) ? +S.aq.i : 0;
+      // 환불받은 사람은 무기를 끼고 있었다면 무기칸이 비고, 악마 뿔 250·타락 깃털 60·타락 심장 3 이상을 받았다
+      const sus = (!w ? 2 : 0) + ((+M.imphorn || 0) >= 250 ? 1 : 0) + ((+M.fdfeather || 0) >= 60 ? 1 : 0) + ((+M.fheart || 0) >= 3 ? 1 : 0);
+      rows.push({ sus, u: d.uid, n: cleanName(S.name) || '모험가', msg: `😇 천상 방문 Lv${Math.round(+S.lv || 1)} · 무기 ${w ? w.id + ' +' + (w.plus | 0) : '없음'} · 뿔 ${+M.imphorn || 0} 깃털 ${+M.fdfeather || 0} 심장 ${+M.fheart || 0} · 천상퀘 ${aq} · 의심 ${sus}/5` });
+    }
+    rows.sort((a, b) => b.sus - a.sus);
+    const out = rows.slice(0, 60).map((r) => ({ u: r.u, n: r.n, k: 'gone', msg: r.msg, t: Date.now() }));
+    if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '😇 천상 지역에 간 계정 없음', t: Date.now() });
+    if (ALERT.add) await ALERT.add(out);
+  } catch (e) { console.error('gone scan3', e); } }, 15000);
   const LAND_OK = 4e8;
   setTimeout(async () => { try {
     const once = await store.get('__landx3_once').catch(() => null); if (once) return;
