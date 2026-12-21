@@ -48,6 +48,7 @@ GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clea
 GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true }); // 「도윤」 빚 없애기
 GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true }); // 「otter」 빚 없애기
 GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
+GRANTS.push({ id: 'wjh-title-1221', name: '왕정훈 본계', title: 'wjhself' }); // 본인 요청 칭호 (본인이 언제든 바꿀 수 있게 고정은 안 함)
 GRANTS.push({ id: 'wjh-orb-granny-1221', name: '왕정훈 본계', cons: { orbdark: 1, grannyt: 1 } }); // 「왕정훈 본계」 암흑의 구슬 + 할머니 소환권
 // 9단계 무기와 함께 사라진 구슬 돌려주기 (12/21)
 GRANTS.push({ id: 'orb-golem-cbg-1221', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 닉네임 「최범규본계」 또는 캐릭터 「최범규 본계」
