@@ -36,5 +36,9 @@ const POLJ = POL.map((w) => [...jamo(w)]);
 // 같은 길이 구간에서 모음 하나만 다르면 같은 이름으로 본다
 function nearPol(j) { const a = [...j]; for (const w of POLJ) { const L = w.length; for (let i = 0; i + L <= a.length; i++) { let diff = 0, ok = true; for (let k = 0; k < L; k++) { if (a[i + k] !== w[k]) { if (!(VOW.has(a[i + k]) && VOW.has(w[k])) || ++diff > (L >= 7 ? 1 : 0)) { ok = false; break; } } } if (ok) return true; } } return false; }
 const flat = (t) => [...String(t == null ? '' : t)].filter(keep).map(norm).join('');
-function nameBad(text) { const t = String(text == null ? '' : text); if (!t) return false; if (bad(t)) return true; return nearPol(jamo(flat(t))); }
+// 이름에만 쓰는 금지어 (성적인 말, 똥꼬 같은 저속한 말) — 채팅에서는 안 가린다
+const NAMEW = ['똥꼬', '똥구멍', '똥구녕', '항문', '애널', '자위', '딸딸이', '딸치', '섹스', '쎅스', '섹시', '야동', '포르노', '음란', '변태', '성기', '보지', '자지', '잠지', '꼬추', '꼬츄', '불알', '부랄', '젖꼭지', '유두', '가슴만져', '오르가즘', '사정해', '콘돔', '몸캠', '따먹', '먹버', '떡치', '떡방', '성폭행', '강간', '노출증', '페티시', '거유', '빨통', '봊', 'ㅅㅅ', 'ㅂㅈ', 'ㅈㅈ',
+  'sex', 'sexy', 'porn', 'dick', 'pussy', 'penis', 'vagina', 'boob', 'tits', 'nude', 'horny', 'hentai', 'nsfw', 'milf'];
+const NAMEWF = NAMEW.map((w) => [...w].filter(keep).map(norm).join(''));
+function nameBad(text) { const t = String(text == null ? '' : text); if (!t) return false; if (bad(t)) return true; const f = flat(t); if (NAMEWF.some((w) => w && f.includes(w))) return true; return nearPol(jamo(f)); }
 module.exports = { clean, bad, nameBad };
