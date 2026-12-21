@@ -73,6 +73,9 @@ for (const [k, nick, name] of [['songdoha', '섹시한 송도하', '섹시한 �
 GRANTS.push({ id: 'cls-admin-spirit-1117', admin: true, setCls: 'spirit' }); // 관리자 직업 → 정령술사
 GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' }); // (다시) 예전 화면이 받기만 하고 적용을 못 해서 한 번 더
 GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 }); // 관리자 +2억 골드
+// 12/21: 타락천사 무기를 사전 안내 없이 없앤 사과 · 그 시각 악마의 뿔 250개 이상 가진 계정 (목록은 '__gonecomp' 에 한 번 고정)
+const GONE_COMP = new Set();
+GRANTS.push({ id: 'gone-sorry-1221', uidSet: GONE_COMP, mats: { hkey: 5 }, msg: '사전 조치 없이 무기를 삭제하여 죄송합니다. 사과의 뜻으로 심연의 열쇠 5개를 드려요.' });
 const grantDoc = (uid) => '__rpggrant:' + uid;
 const MAPS = /^[a-z][a-z0-9]{1,11}$/; // 맵 이름 (shaft1 처럼 숫자도 됨)
 // 탄광 제 1갱도 바위: 누가 깼는지 모두 함께 본다 (바위 번호 → 다시 생기는 시각). 속에 든 광석은 서버가 정한다.
@@ -192,7 +195,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name)) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, msg: g.msg, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
@@ -289,6 +292,18 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '😇 천상 지역에 간 계정 없음', t: Date.now() });
     if (ALERT.add) await ALERT.add(out);
   } catch (e) { console.error('gone scan3', e); } }, 15000);
+  // 사과 지급 대상 고정: 처음 한 번 악마의 뿔 250개 이상인 계정을 저장해 두고, 재시작해도 같은 목록을 쓴다
+  (async () => { try {
+    let d = await store.get('__gonecomp').catch(() => null);
+    if (!d) {
+      const list = [];
+      for (const x of await store.listAll()) if (x && typeof x.id === 'string' && x.id.startsWith('__rpg:') && x.save && x.uid !== ADMIN_ID && (+(x.save.mats && x.save.mats.imphorn) || 0) >= 250) list.push(x.uid);
+      d = { id: '__gonecomp', list, at: Date.now() };
+      await store.txn(['__gonecomp'], (m) => { if (!m['__gonecomp']) m['__gonecomp'] = d; else d = m['__gonecomp']; });
+      if (ALERT.add) setTimeout(() => ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: '🗝 사과 지급(심연의 열쇠 5개) 대상 ' + list.length + '명 고정', t: Date.now() }]).catch(() => {}), 16000);
+    }
+    for (const u of d.list || []) GONE_COMP.add(u);
+  } catch (e) { console.error('gonecomp', e); } })();
   const LAND_OK = 4e8;
   setTimeout(async () => { try {
     const once = await store.get('__landx3_once').catch(() => null); if (once) return;
