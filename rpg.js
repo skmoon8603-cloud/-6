@@ -75,7 +75,11 @@ GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' }); // 
 GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 }); // 관리자 +2억 골드
 // 12/21: 타락천사 무기를 사전 안내 없이 없앤 사과 · 그 시각 악마의 뿔 250개 이상 가진 계정 (목록은 '__gonecomp' 에 한 번 고정)
 const GONE_COMP = new Set();
-GRANTS.push({ id: 'gone-sorry-1221', uidSet: GONE_COMP, mats: { hkey: 5 }, msg: '사전 조치 없이 무기를 삭제하여 죄송합니다. 사과의 뜻으로 심연의 열쇠 5개를 드려요.' });
+// 12/22: 위 지급이 '받음' 처리가 안 돼 접속할 때마다 반복됐다 → 없애고 새로 정리. 이미 받은 사람은 열쇠를 3개로 맞추고, 아직 안 받은 사람은 5개 한 번.
+const KEY_GOT = new Set(), KEY_WAIT = new Set(), OJW = new Set();
+GRANTS.push({ id: 'hkey-set3-1222', uidSet: KEY_GOT, setMats: { hkey: 3 } });
+GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } }); // 사과 문구는 게임 화면이 이 id 를 보고 띄운다
+GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } }); // 「빛갚으리오주원」 9단계 무기 +11 환불 (제작 재료 + 강화비, 실패 포함)
 const grantDoc = (uid) => '__rpggrant:' + uid;
 const MAPS = /^[a-z][a-z0-9]{1,11}$/; // 맵 이름 (shaft1 처럼 숫자도 됨)
 // 탄광 제 1갱도 바위: 누가 깼는지 모두 함께 본다 (바위 번호 → 다시 생기는 시각). 속에 든 광석은 서버가 정한다.
@@ -195,7 +199,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, msg: g.msg, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
@@ -303,6 +307,26 @@ function http(app, { store, auth, accounts }) {
       if (ALERT.add) setTimeout(() => ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: '🗝 사과 지급(심연의 열쇠 5개) 대상 ' + list.length + '명 고정', t: Date.now() }]).catch(() => {}), 16000);
     }
     for (const u of d.list || []) GONE_COMP.add(u);
+    // 명단을 만든 뒤 저장 기록이 있으면 접속해서 이미 받은 것으로 본다 (한 번만 정해서 저장)
+    let k = await store.get('__keyfix').catch(() => null);
+    if (!k) {
+      const got = [], wait = [], ojw = [], log = [], nn = (v) => String(v || '').normalize('NFC').replace(/\s+/g, '');
+      const saves = (await store.listAll()).filter((x) => x && typeof x.id === 'string' && x.id.startsWith('__rpg:') && x.save);
+      const by = new Map(saves.map((x) => [x.uid, x]));
+      for (const u of d.list || []) { const x = by.get(u); if (!x) continue; if ((+x.t || 0) > (+d.at || 0)) { got.push(u); log.push(cleanName(x.save.name) + ' ' + (+(x.save.mats && x.save.mats.hkey) || 0)); } else wait.push(u); }
+      let c = []; for (const x of saves) { const ac = await accounts.get(x.uid).catch(() => null); if (ac && nn(ac.nick) === '빛갚으리오주원') c.push(x); }
+      if (!c.length) c = saves.filter((x) => nn(x.save.name) === '빛갚으리오주원');
+      let om = '계정을 못 찾음';
+      if (c.length > 1) om = '같은 이름이 ' + c.length + '개라 지급 안 함';
+      else if (c.length) { const S = c[0].save; const has = [...Object.values(S.eq || {}), ...(Array.isArray(S.bag) ? S.bag : [])].some((e) => e && /^w_[a-z]+9$/.test(e.id)); if (has) om = '무기가 아직 있어서 접속하면 자동 환불됨 (따로 지급 안 함)'; else { ojw.push(c[0].uid); om = '+11 환불 지급 예약'; } }
+      k = { id: '__keyfix', got, wait, ojw, at: Date.now() };
+      await store.txn(['__keyfix'], (m) => { if (!m['__keyfix']) m['__keyfix'] = k; else k = m['__keyfix']; });
+      setTimeout(() => { if (ALERT.add) ALERT.add([
+        { u: '', n: '시스템', k: 'gone', msg: '🗝 열쇠 정리: 이미 받은 ' + got.length + '명 → 3개로, 아직 안 받은 ' + wait.length + '명 → 5개', t: Date.now() },
+        { u: '', n: '시스템', k: 'gone', msg: ('🗝 정리 전 열쇠 수: ' + log.join(', ')).slice(0, 600), t: Date.now() },
+        { u: '', n: '시스템', k: 'gone', msg: '📦 빛갚으리오주원: ' + om, t: Date.now() }]).catch(() => {}); }, 5000);
+    }
+    for (const u of k.got || []) KEY_GOT.add(u); for (const u of k.wait || []) KEY_WAIT.add(u); for (const u of k.ojw || []) OJW.add(u);
   } catch (e) { console.error('gonecomp', e); } })();
   const LAND_OK = 4e8;
   setTimeout(async () => { try {
