@@ -822,6 +822,22 @@ function http(app, { store, auth, accounts }) {
     await sendGift(uid, { auc: { it: row.it, msg: '경매를 취소해서 물건을 돌려받았어요' } });
     return { body: { ok: true } };
   }));
+  // 한 번만 (12/22): 경매에 올라온 심연의 열쇠를 모두 없앤다 (입찰금은 전액 환불, 없앤 줄은 '__auchkey1222' 에 백업)
+  setTimeout(async () => { try {
+    const F = '__auchkey1222'; if (await store.get(F).catch(() => null)) return;
+    let cut = null;
+    await store.txn([AUC, F], (m) => {
+      if (m[F]) return; const d = m[AUC], L = d && Array.isArray(d.list) ? d.list : [], hit = (x) => x && x.it && x.it.k === 'm' && x.it.id === 'hkey';
+      cut = L.filter(hit); if (cut.length) { d.list = L.filter((x) => !hit(x)); m[AUC] = d; }
+      m[F] = { id: F, list: cut, at: Date.now() };
+    });
+    if (!cut) return;
+    for (const r of cut) {
+      if (r.b) await sendGift(r.b, { auc: { gold: r.bid, msg: '심연의 열쇠 경매가 취소돼서 입찰금을 모두 돌려받았어요' } });
+      await sendGift(r.s, { auc: { msg: '잘못 지급된 심연의 열쇠를 회수하면서 경매에 올린 열쇠를 없앴어요' } });
+    }
+    if (ALERT.add) await ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: ('🗝 경매 열쇠 정리: ' + cut.length + '건 · ' + cut.reduce((a, r) => a + (r.it.n || 0), 0) + '개 없앰' + (cut.length ? ' (' + cut.map((r) => r.sn + ' ' + r.it.n).join(', ') + ')' : '')).slice(0, 600), t: Date.now() }]);
+  } catch (e) { console.error('auchkey', e); } }, 7000);
   // 끝난 경매 정산 (5초마다)
   let aucBusy = false;
   setInterval(async () => {
