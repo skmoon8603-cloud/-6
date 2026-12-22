@@ -851,6 +851,20 @@ function http(app, { store, auth, accounts }) {
     }
     if (ALERT.add) await ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: ('🗝 경매 열쇠 정리: ' + cut.length + '건 · ' + cut.reduce((a, r) => a + (r.it.n || 0), 0) + '개 없앰' + (cut.length ? ' (' + cut.map((r) => r.sn + ' ' + r.it.n).join(', ') + ')' : '')).slice(0, 600), t: Date.now() }]);
   } catch (e) { console.error('auchkey', e); } }, 7000);
+  // 한 번만 (12/22): 「무아지경」 골드 1억 회수 (지갑에서 먼저, 모자라면 은행 예금에서)
+  setTimeout(async () => { try {
+    const F = '__mua1222'; if (await store.get(F).catch(() => null)) return;
+    const nn = (v) => String(v || '').normalize('NFC').replace(/\s+/g, ''), W = '무아지경';
+    const all = await store.listAll(), saves = all.filter((x) => x && typeof x.id === 'string' && x.id.startsWith('__rpg:') && x.save && x.uid !== ADMIN_ID);
+    let c = []; for (const x of saves) { const a = await accounts.get(x.uid).catch(() => null); if (a && nn(a.nick) === W) c.push(x); }
+    if (!c.length) c = saves.filter((x) => nn(x.save.name) === W);
+    let mine = false; await store.txn([F], (m) => { if (!m[F]) { m[F] = { id: F, uids: c.map((x) => x.uid), at: Date.now() }; mine = true; } });
+    if (!mine) return;
+    let msg = '계정을 못 찾음';
+    if (c.length > 1) msg = '같은 이름이 ' + c.length + '개라 회수 안 함: ' + c.map((x) => String(x.uid).replace(/^u-/, '')).join(', ');
+    else if (c.length) { const S = c[0].save; await sendGift(c[0].uid, { goldSub: 1e8 }); msg = '1억 회수 예약 (지금 지갑 ' + Math.round(+S.gold || 0).toLocaleString() + 'G · 예금 ' + Math.round((S.bank && +S.bank.dep) || 0).toLocaleString() + 'G)'; }
+    if (ALERT.add) await ALERT.add([{ u: c.length === 1 ? c[0].uid : '', n: '시스템', k: 'gone', msg: '💰 무아지경: ' + msg, t: Date.now() }]);
+  } catch (e) { console.error('mua', e); } }, 10000);
   // 끝난 경매 정산 (5초마다)
   let aucBusy = false;
   setInterval(async () => {
