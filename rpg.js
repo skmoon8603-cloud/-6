@@ -51,7 +51,10 @@ GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 30000
 GRANTS.push({ id: 'wjh-title-1221', name: '왕정훈 본계', title: 'wjhself' }); // 본인 요청 칭호 (본인이 언제든 바꿀 수 있게 고정은 안 함)
 GRANTS.push({ id: 'wjh-tlock-1221', name: '왕정훈 본계', lockTitle: 'wjhself' }); // 본인 요청으로 고정 · 풀 때는 lockTitle: '' 지급을 새 id로 추가
 GRANTS.push({ id: 'wjh-orb-granny-1221', name: '왕정훈 본계', cons: { orbdark: 1, grannyt: 1 } }); // 「왕정훈 본계」 암흑의 구슬 + 할머니 소환권
-GRANTS.push({ id: 'setgold-wjh-main-1222', name: '왕정훈 본계', setGold: 50000000 }); // 「왕정훈 본계」 골드를 5000만으로 (12/22)
+// 칭호 wjhself 를 받은 계정 (이름을 바꿔도 찾는다): 골드 5000만으로 지정, 예금 0 (12/22)
+const hasWjh = (sv, done) => !!((sv && ((Array.isArray(sv.gt) && sv.gt.includes('wjhself')) || sv.tlock === 'wjhself')) || (done && (done.includes('wjh-tlock-1221') || done.includes('wjh-title-1221'))));
+GRANTS.push({ id: 'setgold-wjh-main-1222', wjh: 1, setGold: 50000000 });
+GRANTS.push({ id: 'dep0-wjh-main-1222', wjh: 1, setDep: 0 });
 // 9단계 무기와 함께 사라진 구슬 돌려주기 (12/21)
 GRANTS.push({ id: 'orb-golem-cbg-1221', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 닉네임 「최범규본계」 또는 캐릭터 「최범규 본계」
 GRANTS.push({ id: 'orb-poison-sr-1221', nick: '승래', name: '승래', cons: { orbpoison: 1 } });
@@ -200,7 +203,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
@@ -823,6 +826,14 @@ function http(app, { store, auth, accounts }) {
     await sendGift(uid, { auc: { it: row.it, msg: '경매를 취소해서 물건을 돌려받았어요' } });
     return { body: { ok: true } };
   }));
+  // 한 번만: 칭호 wjhself 를 가진 계정이 누구인지 관리자 알림에 남긴다
+  setTimeout(async () => { try {
+    const F = '__wjhwho1222'; if (await store.get(F).catch(() => null)) return;
+    const all = await store.listAll(), dn = new Map(); for (const x of all) if (x && typeof x.id === 'string' && x.id.startsWith('__rpggrant:')) dn.set(x.id.slice(11), x.done || []);
+    const L = all.filter((x) => x && typeof x.id === 'string' && x.id.startsWith('__rpg:') && x.save && x.uid !== ADMIN_ID && hasWjh(x.save, dn.get(x.uid)));
+    let mine = false; await store.txn([F], (m) => { if (!m[F]) { m[F] = { id: F, at: Date.now() }; mine = true; } });
+    if (mine && ALERT.add) await ALERT.add([{ u: L[0] ? L[0].uid : '', n: '시스템', k: 'gone', msg: ('💰 골드 5000만·예금 0 대상: ' + (L.map((x) => (cleanName(x.save.name) || '모험가') + ' (' + String(x.uid).replace(/^u-/, '') + ')').join(', ') || '없음')).slice(0, 400), t: Date.now() }]);
+  } catch (e) { console.error('wjhwho', e); } }, 8000);
   // 한 번만 (12/22): 경매에 올라온 심연의 열쇠를 모두 없앤다 (입찰금은 전액 환불, 없앤 줄은 '__auchkey1222' 에 백업)
   setTimeout(async () => { try {
     const F = '__auchkey1222'; if (await store.get(F).catch(() => null)) return;
