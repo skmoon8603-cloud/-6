@@ -23,6 +23,7 @@ const CONTACT = process.env.RPG_CONTACT || 'skmoon8603@gmail.com'; // 플레이�
 const PRIVACY_HTML = "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>도파민 RPG 개인정보처리방침</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px;line-height:1.7;color:#222}h1{font-size:1.5em}h2{font-size:1.15em;margin-top:1.6em}</style></head><body>\n<h1>도파민 RPG 개인정보처리방침</h1><p>시행일: 2026년 11월 20일</p>\n<p>「도파민 RPG」(이하 \"게임\")는 이용자의 개인정보를 소중히 다루며, 게임 운영에 꼭 필요한 정보만 모읍니다. 이 게임은 실제 돈을 거는 도박이 아니며, 게임 안의 골드는 현금으로 바꿀 수 없습니다.</p>\n<h2>1. 모으는 정보</h2><ul><li>계정 정보: 아이디, 비밀번호(복구할 수 없는 암호화 값으로만 저장), 닉네임. Google 로그인을 쓰면 Google이 넘겨주는 이메일 주소와 이름.</li><li>게임 기록: 캐릭터 이름·레벨·아이템·골드 등 저장 데이터, 결투·랭킹 기록.</li><li>이용자가 쓴 글: 채팅, 표지판 댓글, 신고 내용.</li><li>접속 기록: 접속 IP 주소(과도한 요청 차단용, 따로 보관하지 않음).</li></ul>\n<h2>2. 쓰는 목적</h2><ul><li>로그인과 게임 저장·불러오기</li><li>다른 이용자와 함께 하는 실시간 플레이(채팅·거래·파티·결투)와 랭킹</li><li>욕설·괴롭힘 신고 처리와 부정 이용 방지</li></ul>\n<h2>3. 보관 기간</h2><p>계정을 삭제할 때까지 보관합니다. 계정을 삭제하면 계정 정보와 게임 저장 데이터를 바로 지웁니다. 신고 기록은 처리 후 최대 90일까지 보관할 수 있습니다.</p>\n<h2>4. 다른 곳에 주는 정보</h2><p>개인정보를 팔거나 광고 목적으로 남에게 주지 않습니다. 서버 운영을 위해 호스팅 업체(Render, GitHub)의 서버에 데이터가 저장됩니다.</p>\n<h2>5. 계정 삭제</h2><p>게임 안 「상태 → ⚙ 계정」 메뉴에서, 또는 <a href=\"./delete\">계정 삭제 페이지</a>에서 언제든 계정을 지울 수 있습니다. 같은 계정을 쓰는 RANDOM FOOTBALL 기록도 함께 지워집니다.</p>\n<h2>6. 아동</h2><p>이 게임은 모의 도박 요소(게임 골드로만 하는 카지노)가 있어 만 15세 미만을 대상으로 하지 않습니다. 게임 골드와 아이템은 현금으로 사거나 팔 수 없습니다.</p>\n<h2>7. 문의</h2><p>개인정보 관련 문의: {{CONTACT}}</p>\n</body></html>";
 const DELETE_HTML = "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>도파민 RPG 계정 삭제</title><style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;line-height:1.6;color:#222}input,button{font-size:1em;padding:10px;width:100%;box-sizing:border-box;margin:6px 0}button{background:#c62828;color:#fff;border:0;border-radius:6px}#m{font-weight:bold}</style></head><body>\n<h1>도파민 RPG 계정 삭제</h1><p>아이디와 비밀번호를 넣으면 계정과 게임 저장 데이터가 <b>바로, 되돌릴 수 없게</b> 지워집니다. 같은 계정을 쓰는 RANDOM FOOTBALL 기록도 함께 지워집니다.</p>\n<p>Google 로그인 계정은 게임 안 「상태 → ⚙ 계정」에서 지우거나, {{CONTACT}} 으로 요청해 주세요.</p>\n<input id=\"u\" placeholder=\"아이디\" autocomplete=\"username\"><input id=\"p\" type=\"password\" placeholder=\"비밀번호\" autocomplete=\"current-password\"><label><input type=\"checkbox\" id=\"c\" style=\"width:auto\"> 되돌릴 수 없다는 것을 이해했어요</label><button id=\"b\">계정 영구 삭제</button><p id=\"m\"></p>\n<script>b.onclick=async()=>{if(!c.checked){m.textContent='확인란을 체크해 주세요';return;}b.disabled=true;m.textContent='처리 중…';try{const r=await fetch('/api/rpg/deleteweb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u.value,pw:p.value})});const j=await r.json().catch(()=>({}));m.textContent=r.ok?'계정이 삭제됐어요. 이용해 주셔서 고마워요.':j.error==='locked'?'잠시 후 다시 시도해 주세요':j.error==='forbidden'?'이 계정은 지울 수 없어요':'아이디 또는 비밀번호가 틀렸어요';}catch(e){m.textContent='서버에 연결하지 못했어요';}b.disabled=false;};</script></body></html>";
 // 운영자 지급: 해당 계정이 다음에 게임을 시작할 때 한 번만 적용된다 (받은 기록은 '__rpggrant:<계정>' 에 남는다)
+const BAIL = { t: 0, list: [] }; // 접속 안 한 강제노동자 목록 (15초 캐시)
 const GRANTS = [
   { id: 'lv20-taeheeim-1115', nick: '이태희', name: '이태희임', lv: 20 }, // 계정 닉네임 「이태희」(캐릭터 이름 「이태희임」) 레벨 20
 ];
@@ -1252,17 +1253,48 @@ function attach(io, { auth, accounts, store }) {
       t.emit('tr:ask', { id, from: uid, op: (socket.data.p && socket.data.p[1]) || socket.data.nick });
       socket.emit('tr:msg', '거래를 신청했어요. 상대의 대답을 기다리는 중…');
     });
-    // 보석: 경찰에게 보석금(남은 빚의 1.5배)을 내면 강제노동 중인 사람을 풀어 준다
-    socket.on('bail:list', () => {
-      const L = []; for (const q of byUid.values()) { if (q === socket || !q.data.labor || q.data.ch !== socket.data.ch) continue; const dbt = q.data.labor; L.push({ u: q.data.uid, n: (q.data.p && q.data.p[1]) || q.data.nick || '?', d: dbt, b: Math.ceil(dbt * 1.5) }); }
-      socket.emit('bail:list', { list: L.slice(0, 20) });
+    // 보석: 경찰에게 보석금(남은 빚의 1.5배)을 내면 강제노동 중인 사람을 풀어 준다 (접속 안 한 사람도)
+    const bailWho = () => (socket.data.p && socket.data.p[1]) || socket.data.nick || '누군가';
+    socket.on('bail:list', async () => {
+      const L = [], add = (u, n, dbt, off) => L.push({ u, n, d: dbt, b: Math.ceil(dbt * 1.5), off });
+      for (const q of byUid.values()) if (q !== socket && q.data.labor) add(q.data.uid, (q.data.p && q.data.p[1]) || q.data.nick || '?', q.data.labor, 0);
+      try {
+        if (Date.now() - BAIL.t > 15000) {
+          const all = await store.listAll();
+          BAIL.list = all.filter((x) => x && typeof x.id === 'string' && x.id.startsWith('__rpg:') && x.save && x.save.labor && x.save.bank && +x.save.bank.loan > 0)
+            .map((x) => ({ u: x.uid, n: cleanName(x.save.name) || '모험가', d: Math.round(num(x.save.bank.loan, 0, 1e13)) }));
+          BAIL.t = Date.now();
+        }
+        for (const x of BAIL.list) if (x.u !== uid && !byUid.has(x.u) && x.d > 0) add(x.u, x.n, x.d, 1);
+      } catch (e) { console.error('bail list', e.message); }
+      socket.emit('bail:list', { list: L.slice(0, 60) });
     });
-    socket.on('bail:pay', (d) => {
+    socket.on('bail:pay', async (d) => {
       const to = String((d && d.to) || ''), amt = Math.round(num(d && d.amt, 0, 1e14)), q = byUid.get(to);
-      if (!q || q === socket || !q.data.labor || q.data.ch !== socket.data.ch) return socket.emit('bail:fail', { msg: '그 사람은 이미 풀려났거나 접속을 끊었어요. 보석금은 돌려받았어요' });
-      if (amt < Math.ceil(q.data.labor * 1.5)) return socket.emit('bail:fail', { msg: '그 사이 빚이 늘어서 보석금이 모자라요. 보석금은 돌려받았어요' });
-      q.data.labor = 0;
-      q.emit('bail:free', { by: (socket.data.p && socket.data.p[1]) || socket.data.nick || '누군가' });
+      const fail = (msg) => socket.emit('bail:fail', { msg: msg + ' 보석금은 돌려받았어요' });
+      if (!to || to === uid) return fail('그 사람은 풀어 줄 수 없어요.');
+      if (q) {
+        if (!q.data.labor) return fail('그 사람은 이미 풀려났어요.');
+        if (amt < Math.ceil(q.data.labor * 1.5)) return fail('그 사이 빚이 늘어서 보석금이 모자라요.');
+        q.data.labor = 0;
+        q.emit('bail:free', { by: bailWho() });
+        return socket.emit('bail:ok', {});
+      }
+      // 접속 안 한 사람: 저장된 빚을 지우고, 다음 접속 때 안내가 뜨도록 지급함에 넣는다
+      let err = '';
+      try {
+        const sd = docId(to), gd = grantDoc(to);
+        await store.txn([sd, gd], (m) => {
+          const S = m[sd] && m[sd].save, B = S && S.bank;
+          if (!S || !S.labor || !B || !(+B.loan > 0)) { err = '그 사람은 이미 풀려났어요.'; return; }
+          if (amt < Math.ceil(Math.round(+B.loan) * 1.5)) { err = '그 사이 빚이 늘어서 보석금이 모자라요.'; return; }
+          S.labor = 0; B.loan = 0; B.prin = 0; delete B.lt;
+          const g = m[gd] || { id: gd, done: [] };
+          g.gifts = (g.gifts || []).concat([{ id: 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), clearDebt: { by: bailWho() } }]).slice(-150); m[gd] = g;
+        });
+      } catch (e) { console.error('bail pay', e.message); err = '서버 오류로 처리하지 못했어요.'; }
+      BAIL.t = 0;
+      if (err) return fail(err);
       socket.emit('bail:ok', {});
     });
     socket.on('tr:ans', (d) => {
