@@ -536,13 +536,7 @@ function http(app, { store, auth, accounts }) {
     return { body: { list: await accounts.adminFind(q) } };
   }));
   // 관리자: 유저에게 레벨·골드·장비·아이템 지급 (접속 중이면 바로, 아니면 다음 접속 때)
-  app.post('/api/rpg/admin/give', wrap(async (req, uid) => {
-    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
-    const b = req.body || {};
-    const user = String(b.user || '').normalize('NFC').trim().toLowerCase();
-    if (!user) return { status: 400, body: { error: 'bad_user' } };
-    const to = 'u-' + user;
-    if (!(await accounts.get(to))) return { status: 404, body: { error: 'no_user' } };
+  const buildGift = (b) => {
     const id = 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const g = { id };
     const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 410) { g.setLv = lv; g.recalc = true; }
@@ -553,8 +547,71 @@ function http(app, { store, auth, accounts }) {
     const cnt = (o) => { if (!o || typeof o !== 'object' || Array.isArray(o)) return null; const r = {}; let n = 0; for (const k of Object.keys(o).slice(0, 10)) if (/^[a-z0-9]{1,20}$/.test(k)) { const v = Math.round(+o[k] || 0); if (v > 0) { r[k] = Math.min(v, 999); n++; } } return n ? r : null; };
     const c = cnt(b.cons); if (c) g.cons = c; const m = cnt(b.mats); if (m) g.mats = m;
     if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
+    return g;
+  };
+  const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
+  // ===== 보상 코드: 관리자가 만들고, 계정마다 코드 하나에 한 번만 받는다 =====
+  const CODES = '__rpgcodes';
+  const codeKey = (v) => String(v || '').normalize('NFC').replace(/\s/g, '').toUpperCase();
+  const codeGet = (d, c) => (d && d.codes && Object.prototype.hasOwnProperty.call(d.codes, c) ? d.codes[c] : null);
+  app.post('/api/rpg/code', wrap(async (req, uid) => {
+    if (limited('rpgcode:' + uid, 8, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
+    const c = codeKey(req.body && req.body.code), gd = grantDoc(uid);
+    if (!/^[\p{L}\p{N}]{2,20}$/u.test(c)) return { status: 404, body: { error: 'none' } };
+    if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
+    let err = '', g = null;
+    await store.txn([CODES, gd], (m) => {
+      err = ''; g = null;
+      const d = m[CODES], k = codeGet(d, c);
+      if (!k) { err = 'none'; return; }
+      if ((k.users || []).includes(uid)) { err = 'used'; return; }
+      if (k.end && Date.now() > k.end) { err = 'end'; return; }
+      if (k.max && (k.users || []).length >= k.max) { err = 'full'; return; }
+      k.users = (k.users || []).concat([uid]); m[CODES] = d;
+      g = Object.assign(JSON.parse(JSON.stringify(k.g)), { id: 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+      const x = m[gd] || { id: gd, done: [] }; x.gifts = (x.gifts || []).concat([g]).slice(-30); m[gd] = x;
+    });
+    if (err) return { status: 400, body: { error: err } };
+    allowGift(uid, g);
+    return { body: { ok: true, live: GIFT.fn ? GIFT.fn(uid, g) : 0 } };
+  }));
+  app.get('/api/rpg/admin/codes', wrap(async (_req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const d = (await store.get(CODES)) || {}, C = d.codes || {};
+    return { body: { list: Object.keys(C).map((c) => ({ code: c, n: (C[c].users || []).length, max: C[c].max || 0, end: C[c].end || 0, t: C[c].t || 0 })).sort((a, b) => b.t - a.t) } };
+  }));
+  app.post('/api/rpg/admin/code', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const b = req.body || {}, A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const c = codeKey(b.code) || Array.from({ length: 8 }, () => A[Math.floor(Math.random() * A.length)]).join('');
+    if (!/^[\p{L}\p{N}]{2,20}$/u.test(c)) return { status: 400, body: { error: 'bad_code' } };
+    const g = buildGift(Object.assign({}, b, { setLv: 0 })); delete g.id;
+    if (!Object.keys(g).length) return { status: 400, body: { error: 'empty' } };
+    const max = Math.max(0, Math.min(100000, Math.round(+b.max || 0))), days = Math.max(0, Math.min(3650, +b.days || 0));
+    let err = '';
+    await store.txn([CODES], (m) => {
+      err = ''; const d = m[CODES] || { id: CODES, codes: {} }; if (!d.codes) d.codes = {};
+      if (codeGet(d, c)) { err = 'dup'; return; } if (Object.keys(d.codes).length >= 100) { err = 'many'; return; }
+      d.codes[c] = { g, max, end: days ? Date.now() + days * 86400e3 : 0, t: Date.now(), users: [] }; m[CODES] = d;
+    });
+    return err ? { status: 400, body: { error: err } } : { body: { ok: true, code: c } };
+  }));
+  app.post('/api/rpg/admin/codedel', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const c = codeKey(req.body && req.body.code);
+    await store.txn([CODES], (m) => { const d = m[CODES]; if (codeGet(d, c)) { delete d.codes[c]; m[CODES] = d; } });
+    return { body: { ok: true } };
+  }));
+  app.post('/api/rpg/admin/give', wrap(async (req, uid) => {
+    if (uid !== ADMIN_ID) return { status: 403, body: { error: 'forbidden' } };
+    const b = req.body || {};
+    const user = String(b.user || '').normalize('NFC').trim().toLowerCase();
+    if (!user) return { status: 400, body: { error: 'bad_user' } };
+    const to = 'u-' + user;
+    if (!(await accounts.get(to))) return { status: 404, body: { error: 'no_user' } };
+    const g = buildGift(b);
     if (Object.keys(g).length < 2) return { status: 400, body: { error: 'empty' } };
-    { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); }
+    allowGift(to, g);
     const gd = grantDoc(to);
     await store.txn([gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; });
     const live = GIFT.fn ? GIFT.fn(to, g) : 0;
