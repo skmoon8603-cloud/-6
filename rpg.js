@@ -1027,6 +1027,17 @@ function attach(io, { auth, accounts, store }) {
     if (T.lead === u) T.lead = T.m[0]; ptSend(id); };
   // 같이 사냥: 맵마다 '방장' 한 명이 몬스터를 움직이고, 나머지는 방장이 보내주는 몬스터 상태를 보며 때린 내용을 방장에게 보낸다.
   const hosts = new Map(); // 방(채널|맵) -> uid
+  // 방마다 마지막 몬스터 상태를 기억한다: 방장이 자리를 비운 사이 들어온 사람이 방장이 되면 이 상태를 이어받는다
+  // (예전엔 새 사람 화면의 새 보스로 바뀌어서 체력이 100%로 돌아가고 보스가 안 죽었다)
+  const esSnap = new Map(); // 방 -> Map(몬스터 id -> [id,종류,x,y,hp,max,표시,공격력])
+  const snapIn = (m, l) => {
+    if (Array.isArray(l)) { const M = new Map(); for (const a of l) if (Array.isArray(a) && a.length >= 8 && a.length < 12) M.set(String(a[0]), a.slice(0, 8)); esSnap.set(m, M); return; }
+    const M = esSnap.get(m); if (!M) return;
+    for (const a of l.d) { if (!Array.isArray(a)) continue; if (a.length >= 8) { if (a.length < 12) M.set(String(a[0]), a.slice(0, 8)); continue; } const o = M.get(String(a[0])); if (o) { o[2] = a[1]; o[3] = a[2]; o[4] = a[3]; o[6] = a[4]; } }
+    for (const g of l.g) M.delete(String(g));
+  };
+  const snapOut = (m) => { const M = esSnap.get(m); return M && M.size ? [...M.values()] : undefined; };
+  const snapGc = (m) => { for (const s of byUid.values()) if (s.data.room === m) return; esSnap.delete(m); }; // 아무도 없으면 잊는다 (다시 들어오면 새 보스)
   const esAt = new Map(); // 방 -> 방장이 마지막으로 몬스터 상태를 보낸 시각 (멈춘 방장 찾기)
   // ===== 채널(서버 #1~#15): 채널마다 최대 12명, 같은 채널 사람끼리만 같은 맵에서 보인다 =====
   const CH_N = 15, CH_MAX = 12, CH1_PW = process.env.RPG_CH1_PW || '잠신중';
@@ -1037,7 +1048,7 @@ function attach(io, { auth, accounts, store }) {
   const bd = (m) => (bossDead.has(m) ? Date.now() - bossDead.get(m) : null);
   const hostOk = (m) => { const s = byUid.get(hosts.get(m)); return !!(s && s.data.room === m); };
   const pickHost = (m, force) => {
-    const cur = hosts.get(m), list = [...byUid.values()].filter((s) => s.data.room === m);
+    snapGc(m); const cur = hosts.get(m), list = [...byUid.values()].filter((s) => s.data.room === m);
     const vmax = list.reduce((a, s) => (String(s.data.v || '') > a ? String(s.data.v || '') : a), '');
     // 방장은 최신 버전 게임을 쓰는 사람 중에서 고른다 (옛날 화면이 방장이면 새 몬스터가 사라진다)
     if (!force && hostOk(m) && !byUid.get(cur).data.idle && String(byUid.get(cur).data.v || '') >= vmax) return;
@@ -1045,7 +1056,7 @@ function attach(io, { auth, accounts, store }) {
     const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
     if (!next || next.data.uid === cur) return;
     const old = byUid.get(cur); if (old && old.data.room === m) old.emit('host', { m: baseOf(m), h: 0 });
-    hosts.set(m, next.data.uid); esAt.set(m, Date.now()); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m) });
+    hosts.set(m, next.data.uid); esAt.set(m, Date.now()); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m), es: snapOut(m) });
   };
   ns.use(async (socket, next) => {
     try {
@@ -1106,8 +1117,9 @@ function attach(io, { auth, accounts, store }) {
         if (old) pickHost(old);
         if (socket.data.endTrades) socket.data.endTrades('상대가 다른 곳으로 이동했어요');
         if (old) socket.to('m:' + old).emit('vc', { t: 'bye', from: uid });
+        if (![...byUid.values()].some((s) => s !== socket && s.data.room === room)) esSnap.delete(room);
         if (!hostOk(room) || byUid.get(hosts.get(room)).data.idle) { const o = byUid.get(hosts.get(room)); if (o && o !== socket && o.data.room === room) o.emit('host', { m: map, h: 0 }); hosts.set(room, uid); }
-        socket.emit('host', { m: map, h: hosts.get(room) === uid ? 1 : 0, bd: bd(room) });
+        { const h = hosts.get(room) === uid ? 1 : 0; socket.emit('host', { m: map, h, bd: bd(room), es: h ? snapOut(room) : undefined }); }
       }
       socket.data.labor = Math.round(num(d.lb, 0, 1e13)); // 강제노동 중이면 남은 빚 (0이면 노동 아님) · 거래 금지, 보석 대상
       if (d.n && PROF.nameBad(String(d.n)) && !socket.data.rnSent) { socket.data.rnSent = 1; socket.emit('rename', { n: '모험가' }); }
@@ -1361,6 +1373,7 @@ function attach(io, { auth, accounts, store }) {
       if (Array.isArray(l)) { if (l.length > 150) return; }
       else if (typeof l === 'object') { const d = Array.isArray(l.d) ? l.d.slice(0, 150) : [], g = Array.isArray(l.g) ? l.g.slice(0, 150).map((x) => String(x).slice(0, 20)) : []; l = { d, g }; } // 바뀐 몬스터만 (전송량 절약)
       else return;
+      snapIn(socket.data.room, l);
       socket.to('m:' + socket.data.room).volatile.emit('es', l);
     });
     // 전투 이벤트 중계
@@ -1369,7 +1382,7 @@ function attach(io, { auth, accounts, store }) {
       if (!m || !d || typeof d !== 'object' || Array.isArray(d) || flood()) return;
       try { if (JSON.stringify(d).length > (d.k === 'sk' ? 7000 : 2500)) return; } catch (e) { return; }
       if (d.k === 'hit') { if (amHost()) return; const h = byUid.get(hosts.get(m)); if (h && h.data.room === m) { d.from = uid; h.emit('ev', d); } }
-      else if (d.k === 'kill' || d.k === 'ep') { if (amHost()) { if (d.k === 'kill' && d.bs) bossDead.set(m, Date.now()); socket.to('m:' + m).emit('ev', d); } }
+      else if (d.k === 'kill' || d.k === 'ep') { if (amHost()) { if (d.k === 'kill') { const M = esSnap.get(m); if (M) M.delete(String(d.id)); if (d.bs) bossDead.set(m, Date.now()); } socket.to('m:' + m).emit('ev', d); } }
       else if (d.k === 'pvh') { const t = byUid.get(String(d.to)); if (!String(socket.data.map || '').startsWith('arena') && !(socket.data.pk && t && t.data.pk)) return; if (t && t.data.room === m) { d.from = uid; t.emit('ev', d); } } // 결투: 상대에게 피해
       else if (d.k === 'pvend') { if (String(socket.data.map || '').startsWith('arena')) socket.to('m:' + m).emit('ev', { k: 'pvend', from: uid }); } // 결투: 내가 졌다
       else if (d.k === 'sk') { d.from = uid; socket.to('m:' + m).volatile.emit('ev', d); } // 다른 사람에게 내 스킬 연출 보여주기
