@@ -1109,13 +1109,15 @@ function attach(io, { auth, accounts, store }) {
   const bossDead = new Map(); // map -> 보스가 쓰러진 시각 (다시 나타나기까지 10초)
   const bd = (m) => (bossDead.has(m) ? Date.now() - bossDead.get(m) : null);
   const hostOk = (m) => { const s = byUid.get(hosts.get(m)); return !!(s && s.data.room === m); };
+  const stuckAt = new Map(); // 방 -> 굳은 보스를 넘겨준 시각
   const pickHost = (m, force) => {
     snapGc(m); const cur = hosts.get(m), list = [...byUid.values()].filter((s) => s.data.room === m);
     const vmax = list.reduce((a, s) => (String(s.data.v || '') > a ? String(s.data.v || '') : a), '');
     // 방장은 최신 버전 게임을 쓰는 사람 중에서 고른다 (옛날 화면이 방장이면 새 몬스터가 사라진다)
-    if (!force && hostOk(m) && !byUid.get(cur).data.idle && String(byUid.get(cur).data.v || '') >= vmax) return;
-    const fresh = list.filter((s) => String(s.data.v || '') === vmax);
-    const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
+    // 쓰러진 사람이 방장이면 살아 있는 사람에게 넘긴다 (보스가 굳어 체력이 안 닳던 문제)
+    const fresh = list.filter((s) => String(s.data.v || '') === vmax), alive = fresh.find((s) => !s.data.idle && !s.data.dead);
+    if (!force && hostOk(m) && !byUid.get(cur).data.idle && String(byUid.get(cur).data.v || '') >= vmax && !(byUid.get(cur).data.dead && alive)) return;
+    const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || alive || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
     if (!next || next.data.uid === cur) return;
     const old = byUid.get(cur); if (old && old.data.room === m) old.emit('host', { m: baseOf(m), h: 0 });
     hosts.set(m, next.data.uid); esAt.set(m, Date.now()); next.emit('host', { m: baseOf(m), h: 1, bd: bd(m), es: snapOut(m) });
@@ -1202,6 +1204,7 @@ function attach(io, { auth, accounts, store }) {
         map, // 이 사람이 있는 맵 (맵을 옮기는 순간 늦게 도착한 다른 맵 사람이 겹쳐 보이지 않게)
         d.g === 'f' ? 'f' : 'm', // 성별 (머리 모양)
       ];
+      { const dead = Math.round(num(d.hp, 0, 100)) === 0; if (dead !== !!socket.data.dead) { socket.data.dead = dead; pickHost(room); } }
       // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
     });
@@ -1216,8 +1219,10 @@ function attach(io, { auth, accounts, store }) {
     });
     // 손님 화면에 몇 초째 몬스터 소식이 없다: 방장이 멈췄으면 신고한 사람이 방장을 맡고, 방장 정보를 놓쳤으면 다시 알려 준다 (피가 안 줄고 안 보이는 보스 문제)
     let hdT = 0;
-    socket.on('hostdead', () => {
+    socket.on('hostdead', (o) => {
       const m = socket.data.room, now = Date.now(); if (!m || now - hdT < 4000 || socket.data.idle) return; hdT = now;
+      // 소식은 오는데 보스가 굳었다 (때려도 안 닳음): 신고한 사람이 이어받는다. 방마다 10초에 한 번만
+      if (o && o.s && !socket.data.dead && hosts.get(m) !== uid && now - (stuckAt.get(m) || 0) > 10000) { if (stuckAt.size > 500) stuckAt.clear(); stuckAt.set(m, now); pickHost(m, uid); return; }
       if (hosts.get(m) === uid) { socket.emit('host', { m: baseOf(m), h: 1, bd: bd(m) }); return; }
       if (!hostOk(m) || now - (esAt.get(m) || 0) > 4000) { pickHost(m, uid); return; }
       socket.emit('host', { m: baseOf(m), h: 0 });
