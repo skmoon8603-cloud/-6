@@ -837,7 +837,10 @@ function http(app, { store, auth, accounts }) {
   }));
   const aucLoad = async () => { const d = await store.get(AUC); return d && Array.isArray(d.list) ? d.list : []; };
   app.get('/api/rpg/auc', wrap(async () => ({ body: { now: Date.now(), list: await aucLoad() } })));
+  // 경매는 80레벨부터 (올리기 · 입찰). 저장된 레벨로 확인한다
+  const AUC_LV = 80, aucLow = async (uid) => { if (uid === ADMIN_ID) return false; const d = await store.get(docId(uid)); return !(d && d.save && +d.save.lv >= AUC_LV); };
   app.post('/api/rpg/auc/list', wrap(async (req, uid) => {
+    if (await aucLow(uid)) return { status: 409, body: { error: 'lv' } };
     const b = req.body || {}; const it = aucItem(b.it); const dur = Math.round(+b.dur || 0); const start = Math.round(num(b.start, 1, 1e10));
     if (!it || !AUC_DUR.includes(dur) || !(start >= 1)) return { status: 400, body: { error: 'bad' } };
     if (limited('al:' + uid, 15, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
@@ -854,6 +857,7 @@ function http(app, { store, auth, accounts }) {
     return { body: { ok: true, row } };
   }));
   app.post('/api/rpg/auc/bid', wrap(async (req, uid) => {
+    if (await aucLow(uid)) return { status: 409, body: { error: 'lv' } };
     const b = req.body || {}; const id = String(b.id || ''); const amt = Math.round(num(b.amt, 1, 1e11));
     if (RPGX.devNote) await RPGX.devNote(uid, b.dv).catch(() => {});
     if (RPGX.tsubIs) { await RPGX.tsubIs(uid); try { const d0 = await store.get(AUC); const r0 = d0 && d0.list && d0.list.find((x) => x.id === id); if (r0) await RPGX.tsubIs(r0.s); } catch (e) {} }
