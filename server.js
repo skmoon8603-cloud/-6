@@ -31,6 +31,14 @@ const C = require(modPath('catalog'));
 
 const PORT = process.env.PORT || 3000;
 const app = express();
+// ── 서비스 종료(점검) 모드 ──────────────────────────────────────────
+// 켜져 있으면 모든 주소(게임·도박 RPG·API)가 "서비스 종료" 안내만 보여주고 접속(실시간 연결 포함)이 거부된다.
+// 데이터는 그대로 남는다. 다시 열려면 서버 환경변수 OPEN_SERVER=1 을 넣거나 이 값을 false 로 바꾼다.
+const CLOSED = process.env.OPEN_SERVER !== '1';
+if (CLOSED) {
+  const page = '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>서비스 종료</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070b18;color:#e8ecf8;font-family:system-ui,sans-serif;text-align:center}div{padding:24px}h1{font-size:22px;margin:0 0 8px}p{opacity:.7;margin:0}</style></head><body><div><h1>서비스가 종료되었어요</h1><p>지금은 접속할 수 없습니다.</p></div></body></html>';
+  app.use((req, res) => res.status(503).set({ 'Retry-After': '86400', 'Cache-Control': 'no-store' }).type('html').send(page));
+}
 app.use(require('compression')()); // 데이터 전송량 줄이기 (HTML·JS·JSON 압축)
 // 음악·이미지는 브라우저에 일주일 저장해 두고 다시 받지 않는다
 app.use((req, res, next) => { if (/\.(mp3|jpg|png)$/.test(req.path)) { const sh = res.setHeader.bind(res); res.setHeader = (k, v) => sh(k, /^cache-control$/i.test(k) ? 'public, max-age=604800' : v); res.setHeader('Cache-Control', 'public, max-age=604800'); } next(); });
@@ -108,6 +116,7 @@ const io = new Server(server, {
   pingInterval: 10000,
   pingTimeout: 15000,
   maxHttpBufferSize: 1e5,
+  allowRequest: (_req, cb) => cb(null, !CLOSED), // 서비스 종료 중에는 실시간 연결도 거부
   perMessageDeflate: { threshold: 512 }, // 실시간 데이터도 압축
 });
 (async () => {
