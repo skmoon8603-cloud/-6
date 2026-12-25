@@ -59,6 +59,7 @@ GRANTS.push({ id: 'setgold-wjh-main-1222', wjh: 1, setGold: 50000000 });
 GRANTS.push({ id: 'dep0-wjh-main-1222', wjh: 1, setDep: 0 });
 // 9단계 무기와 함께 사라진 구슬 돌려주기 (12/21)
 GRANTS.push({ id: 'orb-golem-cbg-1221', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 닉네임 「최범규본계」 또는 캐릭터 「최범규 본계」
+GRANTS.push({ id: 'orb-golem-cbg-1225', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 한 번 더 (12/25)
 GRANTS.push({ id: 'orb-poison-sr-1221', nick: '승래', name: '승래', cons: { orbpoison: 1 } });
 GRANTS.push({ id: 'orb-frost-taehee-sub1-1221', nick: '이태희 부1계', name: '이태희 부1계', cons: { orbfrost: 1 } });
 GRANTS.push({ id: 'orb-thunder-sga-1221', nick: '서경아수학학원와', name: '서경아수학학원와', cons: { orbthunder: 1 } });
