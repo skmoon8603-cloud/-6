@@ -25,6 +25,7 @@ const { Stocks, SLOT_MS } = require(modPath('stocks'));
 const chatNet = require(modPath('chat'));
 const rpg = require(modPath('rpg')); // 도박 RPG 연동 (세이브 저장 + 실시간 접속)
 const horror = require(modPath('horror')); // 공포게임 「종이 울리면」 연동 (세이브 저장만)
+const field = require(modPath('field')); // 「끝없는 들판」 멀티플레이 중계
 const flashNet = require(modPath('flash'));
 const presenceNet = require(modPath('presence'));
 const C = require(modPath('catalog'));
@@ -133,6 +134,7 @@ const io = new Server(server, {
   bounce = bounceNet.attach(io, { accounts });
   rpg.attach(io, { auth, accounts, store });
   horror.attach(io, { auth, accounts }); // 공포게임 멀티플레이
+  field.attach(io); // 「끝없는 들판」 멀티플레이 (로그인 없음, 위치 중계만)
   server.listen(PORT, () => console.log(`RANDOM FOOTBALL listening on :${PORT} (db=${store.kind})`));
 })().catch((e) => { console.error('시작 실패', e); process.exit(1); });
 
