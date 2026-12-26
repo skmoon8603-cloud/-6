@@ -94,8 +94,8 @@ const ROCKS = new Map();
 const ROCK_MS = 30000;
 const ORE_ODDS = [['diamond', .1], ['sapphire', 2], ['ruby', 3], ['gold', 5], ['silver', 10], ['coal', 30], ['stone', 50]];
 const rollOre = () => { let r = Math.random() * 100.1; for (const [k, p] of ORE_ODDS) { if (r < p) return k; r -= p; } return 'stone'; };
-const SEATS = { moto: 1, bonggu: 2, lambo: 2, heli: 2 }; // 탈것 뒷자리
-const VEH_OK = new Set(['kick', 'fixie', 'moto', 'bonggu', 'lambo', 'heli']);
+const SEATS = { moto: 1, bonggu: 2, lambo: 2, heli: 2, sled3: 1, sled4: 1, sled5: 2 }; // 탈것 뒷자리
+const VEH_OK = new Set(['kick', 'fixie', 'moto', 'bonggu', 'lambo', 'heli', 'sled1', 'sled2', 'sled3', 'sled4', 'sled5']);
 const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo; };
 const word = (v) => (typeof v === 'string' && /^[a-z]{1,10}$/.test(v) ? v : '');
 const itemId = (v) => (typeof v === 'string' && /^[a-z0-9_]{1,14}$/.test(v) ? v : '');
