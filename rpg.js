@@ -1,16 +1,9 @@
 'use strict';
-/**
- * 도파민 RPG 연동 (축구 게임 기능과는 완전히 분리)
- *  - 축구 게임 계정(아이디/비밀번호, 세션 토큰)을 그대로 사용한다.
- *  - 세이브는 계정 저장소의 별도 문서('__rpg:<계정 id>')에 저장한다. 축구 게임의 잔액·보관함은 건드리지 않는다.
- *  - /rpg/ 로 접속하면 GitHub Pages 에 있는 RPG 화면을 그대로 내려준다(같은 주소라 로그인·실시간 접속이 바로 된다).
- *  - Socket.IO 네임스페이스 '/rpg': 같은 맵에 있는 다른 플레이어의 위치를 0.1초마다 알려준다.
- */
+
 const PAGES = (process.env.RPG_PAGES || 'https://skmoon8603-cloud.github.io/dobak-rpg/').replace(/\/*$/, '/');
 const ORIGINS = (process.env.RPG_ORIGINS || 'https://skmoon8603-cloud.github.io').split(',').map((s) => s.trim()).filter(Boolean);
-const MAX_SAVE = 600000; // 예전 24000 은 가방이 큰 캐릭터의 저장을 조용히 거절해서 레벨이 되돌아갔다
-const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon8603-cloud'; // 관리자 계정 (RPG에서 관리자 보상을 받는다)
-// 추가 관리자: 관리자 기능만 쓸 수 있다 (레벨·골드·아이템·저장 규칙은 보통 유저와 같다). 처음 켜질 때 한 번만 찾아서 계정 번호로 묶어 두므로, 나중에 같은 닉네임을 써도 관리자가 되지 않는다
+const MAX_SAVE = 600000; 
+const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon8603-cloud';
 const SUB = { nick: 'genius', until: Date.parse('2026-12-28T23:16:00+09:00'), doc: '__rpgadm2b', id: '', p: null };
 const isAdm = (uid) => uid === ADMIN_ID || (!!SUB.id && uid === SUB.id);
 function subLoad(store, note) {
@@ -19,7 +12,7 @@ function subLoad(store, note) {
     const d = await store.get(SUB.doc); if (d) { SUB.id = d.uid || ''; return; }
     const nm = (x) => String(x || '').normalize('NFC').toLowerCase().replace(/\s+/g, ''), want = nm(SUB.nick), all = await store.listAll();
     const acc = all.filter((a) => a && typeof a.id === 'string' && !a.id.startsWith('__') && a.id !== ADMIN_ID && (+a.created || 0) < SUB.until);
-    const hit = acc.filter((a) => a.id === 'u-' + want || (a.nickSet && nm(a.nick) === want && (+a.nickAt || 0) < SUB.until)).map((a) => a.id); // 아이디나 닉네임이 정확히 같은 계정이 하나일 때만
+    const hit = acc.filter((a) => a.id === 'u-' + want || (a.nickSet && nm(a.nick) === want && (+a.nickAt || 0) < SUB.until)).map((a) => a.id);
     const uid = hit.length === 1 ? hit[0] : '';
     await store.txn([SUB.doc], (m) => { m[SUB.doc] = { id: SUB.doc, uid, t: Date.now() }; }); SUB.id = uid;
     console.log('[rpg] 추가 관리자', uid ? '찾음' : '못 찾음 ' + hit.length);
@@ -27,98 +20,88 @@ function subLoad(store, note) {
   })().catch((e) => { SUB.p = null; console.error('[rpg] 추가 관리자 확인 실패', e.message); });
   return SUB.p;
 }
-const AWK_OPEN = true; // 스킬 각성: 모두 사용 (index.html 의 AWK_OPEN 과 함께)
+const AWK_OPEN = true;
 const docId = (uid) => '__rpg:' + uid;
 const REPORT_ID = '__rpgreports';
-// 제재(채팅 금지·정지): { [uid]: { mute: 끝나는 시각, ban: 끝나는 시각 또는 -1(영구), why, name } }
 const SANC_ID = '__rpgsanction'; let SANC = null;
 async function sancLoad(store) { if (!SANC) { try { const d = await store.get(SANC_ID); SANC = (d && d.m) || {}; } catch (e) { SANC = {}; } } return SANC; }
 async function sancSave(store) { try { await store.txn([SANC_ID], (m) => { m[SANC_ID] = { id: SANC_ID, m: SANC }; }); } catch (e) { console.error('[rpg] 제재 저장 실패', e.message); } }
 const banLeft = (uid) => { const x = SANC && SANC[uid]; if (!x || !x.ban) return 0; return x.ban === -1 ? -1 : Math.max(0, x.ban - Date.now()); };
 const muteLeft = (uid) => { const x = SANC && SANC[uid]; return x && x.mute ? Math.max(0, x.mute - Date.now()) : 0; };
 const leftTxt = (ms) => ms === -1 ? '영구' : ms > 864e5 ? Math.ceil(ms / 864e5) + '일' : ms > 36e5 ? Math.ceil(ms / 36e5) + '시간' : Math.ceil(ms / 6e4) + '분';
-const CONTACT = process.env.RPG_CONTACT || 'skmoon8603@gmail.com'; // 플레이스토어 등록 전에 Render 환경변수 RPG_CONTACT 에 문의 이메일을 넣는다
+const CONTACT = process.env.RPG_CONTACT || 'skmoon8603@gmail.com';
 const PRIVACY_HTML = "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>도파민 RPG 개인정보처리방침</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px;line-height:1.7;color:#222}h1{font-size:1.5em}h2{font-size:1.15em;margin-top:1.6em}</style></head><body>\n<h1>도파민 RPG 개인정보처리방침</h1><p>시행일: 2026년 11월 20일</p>\n<p>「도파민 RPG」(이하 \"게임\")는 이용자의 개인정보를 소중히 다루며, 게임 운영에 꼭 필요한 정보만 모읍니다. 이 게임은 실제 돈을 거는 도박이 아니며, 게임 안의 골드는 현금으로 바꿀 수 없습니다.</p>\n<h2>1. 모으는 정보</h2><ul><li>계정 정보: 아이디, 비밀번호(복구할 수 없는 암호화 값으로만 저장), 닉네임. Google 로그인을 쓰면 Google이 넘겨주는 이메일 주소와 이름.</li><li>게임 기록: 캐릭터 이름·레벨·아이템·골드 등 저장 데이터, 결투·랭킹 기록.</li><li>이용자가 쓴 글: 채팅, 표지판 댓글, 신고 내용.</li><li>접속 기록: 접속 IP 주소(과도한 요청 차단용, 따로 보관하지 않음).</li></ul>\n<h2>2. 쓰는 목적</h2><ul><li>로그인과 게임 저장·불러오기</li><li>다른 이용자와 함께 하는 실시간 플레이(채팅·거래·파티·결투)와 랭킹</li><li>욕설·괴롭힘 신고 처리와 부정 이용 방지</li></ul>\n<h2>3. 보관 기간</h2><p>계정을 삭제할 때까지 보관합니다. 계정을 삭제하면 계정 정보와 게임 저장 데이터를 바로 지웁니다. 신고 기록은 처리 후 최대 90일까지 보관할 수 있습니다.</p>\n<h2>4. 다른 곳에 주는 정보</h2><p>개인정보를 팔거나 광고 목적으로 남에게 주지 않습니다. 서버 운영을 위해 호스팅 업체(Render, GitHub)의 서버에 데이터가 저장됩니다.</p>\n<h2>5. 계정 삭제</h2><p>게임 안 「상태 → ⚙ 계정」 메뉴에서, 또는 <a href=\"./delete\">계정 삭제 페이지</a>에서 언제든 계정을 지울 수 있습니다. 같은 계정을 쓰는 RANDOM FOOTBALL 기록도 함께 지워집니다.</p>\n<h2>6. 아동</h2><p>이 게임은 모의 도박 요소(게임 골드로만 하는 카지노)가 있어 만 15세 미만을 대상으로 하지 않습니다. 게임 골드와 아이템은 현금으로 사거나 팔 수 없습니다.</p>\n<h2>7. 문의</h2><p>개인정보 관련 문의: {{CONTACT}}</p>\n</body></html>";
 const DELETE_HTML = "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>도파민 RPG 계정 삭제</title><style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;line-height:1.6;color:#222}input,button{font-size:1em;padding:10px;width:100%;box-sizing:border-box;margin:6px 0}button{background:#c62828;color:#fff;border:0;border-radius:6px}#m{font-weight:bold}</style></head><body>\n<h1>도파민 RPG 계정 삭제</h1><p>아이디와 비밀번호를 넣으면 계정과 게임 저장 데이터가 <b>바로, 되돌릴 수 없게</b> 지워집니다. 같은 계정을 쓰는 RANDOM FOOTBALL 기록도 함께 지워집니다.</p>\n<p>Google 로그인 계정은 게임 안 「상태 → ⚙ 계정」에서 지우거나, {{CONTACT}} 으로 요청해 주세요.</p>\n<input id=\"u\" placeholder=\"아이디\" autocomplete=\"username\"><input id=\"p\" type=\"password\" placeholder=\"비밀번호\" autocomplete=\"current-password\"><label><input type=\"checkbox\" id=\"c\" style=\"width:auto\"> 되돌릴 수 없다는 것을 이해했어요</label><button id=\"b\">계정 영구 삭제</button><p id=\"m\"></p>\n<script>b.onclick=async()=>{if(!c.checked){m.textContent='확인란을 체크해 주세요';return;}b.disabled=true;m.textContent='처리 중…';try{const r=await fetch('/api/rpg/deleteweb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u.value,pw:p.value})});const j=await r.json().catch(()=>({}));m.textContent=r.ok?'계정이 삭제됐어요. 이용해 주셔서 고마워요.':j.error==='locked'?'잠시 후 다시 시도해 주세요':j.error==='forbidden'?'이 계정은 지울 수 없어요':'아이디 또는 비밀번호가 틀렸어요';}catch(e){m.textContent='서버에 연결하지 못했어요';}b.disabled=false;};</script></body></html>";
-// 운영자 지급: 해당 계정이 다음에 게임을 시작할 때 한 번만 적용된다 (받은 기록은 '__rpggrant:<계정>' 에 남는다)
-const BAIL = { t: 0, list: [] }; // 접속 안 한 강제노동자 목록 (15초 캐시)
+const BAIL = { t: 0, list: [] };
 const GRANTS = [
-  { id: 'lv20-taeheeim-1115', nick: '이태희', name: '이태희임', lv: 20 }, // 계정 닉네임 「이태희」(캐릭터 이름 「이태희임」) 레벨 20
+  { id: 'lv20-taeheeim-1115', nick: '이태희', name: '이태희임', lv: 20 },
 ];
-GRANTS.push({ id: 'title-lost-taeheeim', nick: '이태희', name: '이태희임', title: 'lost', keep: true }); // 칭호 「최초로 계정이 날라간 자」 (새 게임을 해도 유지)
-GRANTS.push({ id: 'title-fav-otter-1116', nick: 'otter', name: 'otter', title: 'fav', keep: true }); // 칭호 「^관리자의 최애^」 (계정 닉네임이나 캐릭터 이름이 otter)
-GRANTS.push({ id: 'lv60-jusiwan-1116', nick: '주시완', name: '주시완', setLv: 60, recalc: true }); // 주시완 Lv60 (스킬·능력치 포인트도 Lv60에 맞게 다시 계산)
-// (취소) 「왕정훈 찐계」에 잘못 내린 조정. 이미 적용됐다면 아래 복구가 한 번 들어간다.
+GRANTS.push({ id: 'title-lost-taeheeim', nick: '이태희', name: '이태희임', title: 'lost', keep: true });
+GRANTS.push({ id: 'title-fav-otter-1116', nick: 'otter', name: 'otter', title: 'fav', keep: true });
+GRANTS.push({ id: 'lv60-jusiwan-1116', nick: '주시완', name: '주시완', setLv: 60, recalc: true });
 GRANTS.push({ id: 'restore-hanback-1116', nick: 'hanback0820', name: '왕정훈 찐계', requires: 'penalty-hanback-1115', setLv: 46, goldMul: 2, recalc: true });
-const PK_ALWAYS = new Set([]); // PvP를 끌 수 없는 캐릭터 (12-06: 왕정훈 본계 해제)
-// 「왕정훈 본계」: 레벨 -8 (그만큼 받은 스킬 1·능력치 3 포인트도 회수), 골드 절반
+const PK_ALWAYS = new Set([]);
 GRANTS.push({ id: 'penalty-wjh-main-1116', name: '왕정훈 본계', lvAdd: -8, spDown: 8, apDown: 24, goldMul: 0.5 });
-GRANTS.push({ id: 'dalkong-choi-1117', nick: '최범규 vr2', name: '최범규 vr2', item: 'dalkong' }); // 최범규 vr2에게 달콩빔 (하루 10번)
-const DK_NAMES = new Set(['최범규 vr2']); // 달콩빔을 하루 10번 쓸 수 있는 사람 (계정 닉네임 또는 캐릭터 이름)
-GRANTS.push({ id: 'penalty-daege-1118', nick: '대게', name: '대게', lvAdd: -10, spDown: 10, apDown: 30, goldMul: 0.5 }); // 「대게」: 레벨 -10 (그만큼 받은 스킬 1·능력치 3 포인트도 회수), 골드 절반
-GRANTS.push({ id: 'lv91-songdoha-1120', nick: '섹시한 송도하', name: '섹시한 송도하', setLv: 91 }); // 「섹시한 송도하」 레벨 91 (다른 건 그대로)
-GRANTS.push({ id: 'lv90-baekbf-1121', nick: '백지헌남친', name: '백지헌남친', setLv: 90 }); // 「백지헌남친」 레벨 90
-GRANTS.push({ id: 'title-nofind-baekbf', nick: '백지헌남친', name: '백지헌남친', title: 'nofind', keep: true }); // 칭호 「계정을 못 찾은 자」
-GRANTS.push({ id: 'dweapon-baekbf-1122', nick: '백지헌남친', name: '백지헌남친', item: 'w_{cls}5' }); // 백지헌남친: 내 직업 드래곤 무기
-GRANTS.push({ id: 'lv122-parkjm-1122', nick: '박종모', name: '박종모', setLv: 122 }); // 「박종모」 레벨 122
-GRANTS.push({ id: 'pettake-seungrae2-1201', name: '승래부계', requires: 'pet-seungrae2-1201', petTake: { t: 'spider', lv: 20 } }); // 「승래부계」에 준 Lv20 아라크네 다시 회수 (받은 경우에만)
-GRANTS.push({ id: 'debt-beomgyu-1128', nick: '뉴비도우미-범규', name: '뉴비도우미-범규', clearDebt: true }); // 「뉴비도우미-범규」 빚 없애기
-GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clearDebt: true }); // 「박종모」 빚 없애기
-GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true }); // 「도윤」 빚 없애기
-GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true }); // 「otter」 빚 없애기
-GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 }); // 「왕정훈 본계」 +300만 골드
-GRANTS.push({ id: 'wjh-title-1221', name: '왕정훈 본계', title: 'wjhself' }); // 본인 요청 칭호 (본인이 언제든 바꿀 수 있게 고정은 안 함)
-GRANTS.push({ id: 'wjh-tlock-1221', name: '왕정훈 본계', lockTitle: 'wjhself' }); // 본인 요청으로 고정 · 풀 때는 lockTitle: '' 지급을 새 id로 추가
-GRANTS.push({ id: 'wjh-orb-granny-1221', name: '왕정훈 본계', cons: { orbdark: 1, grannyt: 1 } }); // 「왕정훈 본계」 암흑의 구슬 + 할머니 소환권
-// 칭호 wjhself 를 받은 계정 (이름을 바꿔도 찾는다): 골드 5000만으로 지정, 예금 0 (12/22)
+GRANTS.push({ id: 'dalkong-choi-1117', nick: '최범규 vr2', name: '최범규 vr2', item: 'dalkong' });
+const DK_NAMES = new Set(['최범규 vr2']);
+GRANTS.push({ id: 'penalty-daege-1118', nick: '대게', name: '대게', lvAdd: -10, spDown: 10, apDown: 30, goldMul: 0.5 });
+GRANTS.push({ id: 'lv91-songdoha-1120', nick: '섹시한 송도하', name: '섹시한 송도하', setLv: 91 });
+GRANTS.push({ id: 'lv90-baekbf-1121', nick: '백지헌남친', name: '백지헌남친', setLv: 90 });
+GRANTS.push({ id: 'title-nofind-baekbf', nick: '백지헌남친', name: '백지헌남친', title: 'nofind', keep: true });
+GRANTS.push({ id: 'dweapon-baekbf-1122', nick: '백지헌남친', name: '백지헌남친', item: 'w_{cls}5' });
+GRANTS.push({ id: 'lv122-parkjm-1122', nick: '박종모', name: '박종모', setLv: 122 });
+GRANTS.push({ id: 'pettake-seungrae2-1201', name: '승래부계', requires: 'pet-seungrae2-1201', petTake: { t: 'spider', lv: 20 } });
+GRANTS.push({ id: 'debt-beomgyu-1128', nick: '뉴비도우미-범규', name: '뉴비도우미-범규', clearDebt: true });
+GRANTS.push({ id: 'debt-parkjm-1122', nick: '박종모', name: '박종모', clearDebt: true });
+GRANTS.push({ id: 'debt-doyun-1202', nick: '도윤', name: '도윤', clearDebt: true });
+GRANTS.push({ id: 'debt-otter-1202', nick: 'otter', name: 'otter', clearDebt: true });
+GRANTS.push({ id: 'gold-wjh-main-1121', name: '왕정훈 본계', goldAdd: 3000000 });
+GRANTS.push({ id: 'wjh-title-1221', name: '왕정훈 본계', title: 'wjhself' });
+GRANTS.push({ id: 'wjh-tlock-1221', name: '왕정훈 본계', lockTitle: 'wjhself' });
+GRANTS.push({ id: 'wjh-orb-granny-1221', name: '왕정훈 본계', cons: { orbdark: 1, grannyt: 1 } });
 const hasWjh = (sv, done) => !!((sv && ((Array.isArray(sv.gt) && sv.gt.includes('wjhself')) || sv.tlock === 'wjhself')) || (done && (done.includes('wjh-tlock-1221') || done.includes('wjh-title-1221'))));
 GRANTS.push({ id: 'setgold-wjh-main-1222', wjh: 1, setGold: 50000000 });
 GRANTS.push({ id: 'dep0-wjh-main-1222', wjh: 1, setDep: 0 });
-// 9단계 무기와 함께 사라진 구슬 돌려주기 (12/21)
-GRANTS.push({ id: 'orb-golem-cbg-1221', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 닉네임 「최범규본계」 또는 캐릭터 「최범규 본계」
-GRANTS.push({ id: 'orb-golem-cbg-1225', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } }); // 한 번 더 (12/25)
+GRANTS.push({ id: 'orb-golem-cbg-1221', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } });
+GRANTS.push({ id: 'orb-golem-cbg-1225', nick: '최범규본계', name: '최범규 본계', cons: { orbgolem: 1 } });
 GRANTS.push({ id: 'orb-poison-sr-1221', nick: '승래', name: '승래', cons: { orbpoison: 1 } });
 GRANTS.push({ id: 'orb-frost-taehee-sub1-1221', nick: '이태희 부1계', name: '이태희 부1계', cons: { orbfrost: 1 } });
 GRANTS.push({ id: 'orb-thunder-sga-1221', nick: '서경아수학학원와', name: '서경아수학학원와', cons: { orbthunder: 1 } });
-GRANTS.push({ id: 'gone13-taehee-sub1-1221', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 22772589, mats: { dheart: 11, aheart: 11, yeye: 11 } }); // 9단계 무기 +13 환불 차액 (실패 포함 − 성공만)
-GRANTS.push({ id: 'aq-fallen-taehee-fan-1220', name: '태희형 바라기', aqClear: 'fallen' }); // 타락천사를 잡았는데 퀘스트가 안 깨진 계정
+GRANTS.push({ id: 'gone13-taehee-sub1-1221', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 22772589, mats: { dheart: 11, aheart: 11, yeye: 11 } });
+GRANTS.push({ id: 'aq-fallen-taehee-fan-1220', name: '태희형 바라기', aqClear: 'fallen' });
 GRANTS.push({ id: 'aq-fallen-taehee-fan2-1220', name: '태희형 바리기', aqClear: 'fallen' });
-GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계', setDep: 0 }); // 「박종모 본계」 은행 예금 없애기
-GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 }); // 「왕정훈 본계」 은행 예금 없애기
-GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 }); // 「박종모 본계」 골드를 100만으로
-GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 }); // 「왕정훈 본계」 골드를 100만으로
-GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 }); // 「이태희 부1계」 +5억 골드 (계정 닉네임이나 캐릭터 이름이 같으면 한 번)
-GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } }); // 관리자: 아누비스의 심장·아누비스의 창·드래곤 하트 10개씩
-// 서버 복구 기념 (11/20): 칭호 「서버복구자」 + 경험치 2배권(1분) · 골드 2배권(1분) — 계정 닉네임이나 캐릭터 이름이 같으면 받는다
+GRANTS.push({ id: 'dep0-parkjm-1215', nick: '박종모', name: '박종모 본계', setDep: 0 });
+GRANTS.push({ id: 'dep0-wjh-main-1215', name: '왕정훈 본계', setDep: 0 });
+GRANTS.push({ id: 'setgold-parkjm-1215', nick: '박종모', name: '박종모 본계', setGold: 1000000 });
+GRANTS.push({ id: 'setgold-wjh-main-1215', name: '왕정훈 본계', setGold: 1000000 });
+GRANTS.push({ id: 'gold-taehee-sub1-1213', nick: '이태희 부1계', name: '이태희 부1계', goldAdd: 500000000 });
+GRANTS.push({ id: 'admin-mats-1121', admin: true, mats: { aheart: 10, aspear: 10, dheart: 10 } });
 for (const [k, nick, name] of [['songdoha', '섹시한 송도하', '섹시한 송도하'], ['songdoha2', '섹시한도하', '섹시한도하'], ['songdoha3', '색시한도하', '색시한도하'], ['taehee', '이태희', '이태희임'], ['dohyun', '고트도현', '고트도현'], ['jsy', '정성윤석열이재명', '정성윤석열이재명']]) {
   GRANTS.push({ id: 'title-restorer-' + k, nick, name, title: 'restorer', keep: true });
   GRANTS.push({ id: 'cons-restorer-1120-' + k, nick, name, cons: { xp2: 1, gold2: 1 } });
 }
-GRANTS.push({ id: 'cls-admin-spirit-1117', admin: true, setCls: 'spirit' }); // 관리자 직업 → 정령술사
-GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' }); // (다시) 예전 화면이 받기만 하고 적용을 못 해서 한 번 더
-GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 }); // 관리자 +2억 골드
-// 12/21: 타락천사 무기를 사전 안내 없이 없앤 사과 · 그 시각 악마의 뿔 250개 이상 가진 계정 (목록은 '__gonecomp' 에 한 번 고정)
+GRANTS.push({ id: 'cls-admin-spirit-1117', admin: true, setCls: 'spirit' });
+GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' });
+GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 });
 const GONE_COMP = new Set();
-// 12/22: 위 지급이 '받음' 처리가 안 돼 접속할 때마다 반복됐다 → 없애고 새로 정리. 이미 받은 사람은 열쇠를 3개로 맞추고, 아직 안 받은 사람은 5개 한 번.
 const KEY_GOT = new Set(), KEY_WAIT = new Set(), OJW = new Set();
 GRANTS.push({ id: 'hkey-set3-1222', uidSet: KEY_GOT, setMats: { hkey: 3 } });
-GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } }); // 사과 문구는 게임 화면이 이 id 를 보고 띄운다
-GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } }); // 「빛갚으리오주원」 9단계 무기 +11 환불 (제작 재료 + 강화비, 실패 포함)
+GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } });
+GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } });
 const grantDoc = (uid) => '__rpggrant:' + uid;
-const MAPS = /^[a-z][a-z0-9]{1,11}$/; // 맵 이름 (shaft1 처럼 숫자도 됨)
-// 탄광 제 1갱도 바위: 누가 깼는지 모두 함께 본다 (바위 번호 → 다시 생기는 시각). 속에 든 광석은 서버가 정한다.
+const MAPS = /^[a-z][a-z0-9]{1,11}$/;
 const ROCKS = new Map();
 const ROCK_MS = 30000;
 const ORE_ODDS = [['diamond', .1], ['sapphire', 2], ['ruby', 3], ['gold', 5], ['silver', 10], ['coal', 30], ['stone', 50]];
 const rollOre = () => { let r = Math.random() * 100.1; for (const [k, p] of ORE_ODDS) { if (r < p) return k; r -= p; } return 'stone'; };
-const SEATS = { moto: 1, bonggu: 2, lambo: 2, heli: 2, sled3: 1, sled4: 1, sled5: 2 }; // 탈것 뒷자리
+const SEATS = { moto: 1, bonggu: 2, lambo: 2, heli: 2, sled3: 1, sled4: 1, sled5: 2 };
 const VEH_OK = new Set(['kick', 'fixie', 'moto', 'bonggu', 'lambo', 'heli', 'sled1', 'sled2', 'sled3', 'sled4', 'sled5']);
 const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo; };
 const word = (v) => (typeof v === 'string' && /^[a-z]{1,10}$/.test(v) ? v : '');
 const itemId = (v) => (typeof v === 'string' && /^[a-z0-9_]{1,14}$/.test(v) ? v : '');
 const PROF = require('./profanity');
 const cleanChat = (t) => PROF.clean(String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60));
-const cleanName = (n) => { const t = String(n || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 8); return PROF.nameBad(t) ? '모험가' : t; }; // 욕설·정치인·비하 이름은 「모험가」로
+const cleanName = (n) => { const t = String(n || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 8); return PROF.nameBad(t) ? '모험가' : t; };
 
 const hits = new Map();
 function limited(key, max, windowMs) {
@@ -129,10 +112,6 @@ function limited(key, max, windowMs) {
   return h.n > max;
 }
 
-/**
- * 계정 연동(1회): 화면에 같은 닉네임으로 보이는 계정이 둘일 때, RPG 캐릭터가 있는 쪽의 세이브를
- * 축구 게임을 실제로 하던 계정(뽑기·보관함 기록이 더 많은 쪽)으로 옮긴다. 원래 세이브는 '__rpgbak:<계정>' 에 백업.
- */
 let linkStatus = '';
 const shownNick = (a) => String(a.nickSet && a.nick ? a.nick : a.id.startsWith('u-') ? a.id.slice(2) : a.nick || 'PLAYER');
 async function linkByNick(store, nick) {
@@ -169,25 +148,21 @@ async function linkByNick(store, nick) {
   return result;
 }
 
-// ===== 수업 시간 잠금: 평일 수업 시간에는 관리자와 관리자가 지정한 사람만 들어온다 =====
-// 한국 시간 기준. 월·목·금은 6교시(오후 3시), 화·수는 7교시(오후 4시)까지
 const SCHOOL = { doc: '__school', on: true, allow: [], start: 9 * 60, ends: { 1: 15 * 60, 2: 16 * 60, 3: 16 * 60, 4: 15 * 60, 5: 15 * 60 }, loaded: false };
 async function schoolLoad(store) { if (SCHOOL.loaded || !store) return; SCHOOL.loaded = true; try { const d = await store.get(SCHOOL.doc); if (d) { SCHOOL.on = d.on !== false; SCHOOL.allow = Array.isArray(d.allow) ? d.allow : []; } } catch (e) {} }
-function schoolNow(t = Date.now()) { const d = new Date(t + 9 * 3600e3), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(), end = SCHOOL.ends[wd]; if (process.env.SCHOOL_FORCE) return { lock: true, end: '15:00' }; // 테스트용
+function schoolNow(t = Date.now()) { const d = new Date(t + 9 * 3600e3), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(), end = SCHOOL.ends[wd]; if (process.env.SCHOOL_FORCE) return { lock: true, end: '15:00' };
   return { lock: !!end && m >= SCHOOL.start && m < end, end: end ? String(Math.floor(end / 60)).padStart(2, '0') + ':' + String(end % 60).padStart(2, '0') : '' }; }
 function schoolBlocked(uid) { if (!SCHOOL.on || isAdm(uid) || SCHOOL.allow.some((a) => a.id === uid)) return null; const n = schoolNow(); return n.lock ? n.end : null; }
-const SCHOOLGRACE = { t: 0 }; // 잠금이 시작된 직후 잠깐은 마지막 저장을 받아 준다
+const SCHOOLGRACE = { t: 0 };
 
-/** REST + 화면 제공 */
-const RPGX = {}; // http 쪽과 실시간 쪽이 함께 쓰는 것 (부계정 확인 등)
-const GUILD = { by: new Map() }; // uid -> 길드 이름 (머리 위 이름표용)
-const NOTE = { fn: null }; // 길드 소식을 접속 중인 사람에게 (attach 에서 채움)
-const ALERT = { fn: null, add: null }; // 의심 기록이 생기면 접속 중인 관리자에게 바로 알림 (attach 에서 채움)
-const GALLOW = new Map(); // uid -> { g, lv, t } 관리자 지급으로 생긴 골드·레벨 (의심 검사에서 빼 준다)
-const GIFT = { fn: null }; // 관리자 지급을 접속 중인 사람에게 바로 보내기 (attach 에서 채움)
-const TAKE = { fn: null }; // 다른 기기에 '저장하고 멈춰' 보내기 (attach 에서 채움)
+const RPGX = {};
+const GUILD = { by: new Map() };
+const NOTE = { fn: null };
+const ALERT = { fn: null, add: null };
+const GALLOW = new Map();
+const GIFT = { fn: null };
+const TAKE = { fn: null };
 function http(app, { store, auth, accounts }) {
-  // 다른 주소(GitHub Pages)에서 열어도 로그인·저장이 되도록 허용 (쿠키가 아닌 토큰 방식이라 안전)
   const cors = (req, res, next) => {
     const o = req.headers.origin;
     if (o && ORIGINS.includes(o)) {
@@ -230,28 +205,27 @@ function http(app, { store, auth, accounts }) {
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
     const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
-    for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
+    for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g);
     return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
   app.post('/api/rpg/save', wrap(async (req, uid) => {
     const save = req.body && req.body.save;
     if (!save || typeof save !== 'object' || Array.isArray(save)) return { status: 400, body: { error: 'bad_save' } };
     if (JSON.stringify(save).length > MAX_SAVE) return { status: 413, body: { error: 'too_big' } };
-    if (uid !== ADMIN_ID) { // 조작 방지: 말이 안 되는 값은 정상 범위로 되돌린다
+    if (uid !== ADMIN_ID) {
       const fix = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
       save.lv = fix(save.lv, 1, 460, 1); save.gold = fix(save.gold, 0, 1e11, 0);
       if (save.bank && typeof save.bank === 'object') save.bank.dep = fix(save.bank.dep, 0, 1e10, 0);
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
       if (save.flags && typeof save.flags === 'object') delete save.flags.admin;
-      if (!AWK_OPEN) delete save.awk; // 스킬 각성: 아직 관리자만
-      else if (save.awk && typeof save.awk === 'object') { for (const k of Object.keys(save.awk)) if (save.awk[k] !== 1) delete save.awk[k]; } // 2 = 관리자 시험용
+      if (!AWK_OPEN) delete save.awk;
+      else if (save.awk && typeof save.awk === 'object') { for (const k of Object.keys(save.awk)) if (save.awk[k] !== 1) delete save.awk[k]; }
     }
     if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
     const id = docId(uid), t = Date.now();
-    // 다른 기기가 더 최근에 저장했으면 거절한다 (예전 데이터가 새 데이터를 덮어쓰지 않게)
     const base = req.body && Number.isFinite(req.body.base) ? req.body.base : null;
-    const sid = req.body && typeof req.body.sid === 'string' ? req.body.sid.slice(0, 24) : ''; // 같은 창이 보낸 저장끼리는 충돌로 보지 않는다
+    const sid = req.body && typeof req.body.sid === 'string' ? req.body.sid.slice(0, 24) : '';
     let conflict = false;
     const alerts = [];
     await store.txn([id], (m) => {
@@ -264,8 +238,7 @@ function http(app, { store, auth, accounts }) {
     return { body: { ok: true, t } };
   }));
 
-  // ===== 밭 압수: 밭(땅) 값이 모두 1억 G를 넘으면 밭 전부 압수 (관리자 제외) =====
-  const landCost = (L) => { L = Math.max(0, Math.min(200, Math.floor(+L || 0))); return 20000 * (Math.pow(1.5, L) - 1); }; // 첫 땅 1만, 살 때마다 1.5배
+  const landCost = (L) => { L = Math.max(0, Math.min(200, Math.floor(+L || 0))); return 20000 * (Math.pow(1.5, L) - 1); };
   const LSZ = '__seize_land';
   function landSeize(uid, save, why) {
     const L = Math.floor(+save.land || 0), cost = Math.round(landCost(L)), nm = cleanName(save.name) || '?';
@@ -275,9 +248,6 @@ function http(app, { store, auth, accounts }) {
     alertAdd([{ u: uid, n: nm, k: 'landx', msg: `🟫 밭 압수: ${L}평 (밭값 ${cost.toLocaleString()}G · 1억 초과)`, t: Date.now() }]).catch(() => {});
     if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === uid) s2.emit('landx', { land: L }); } catch (e) {}
   }
-  // 딱 한 번만 (12/21): 압수된 사람 중 밭값이 4억 G 이하(24평 이하)인 사람만 압수 전 밭을 전부 돌려준다. 4억이 넘던 사람은 압수 그대로.
-  // (잠깐 올라갔던 「24평으로 정리」가 이미 돌았다면 그것도 되돌린다: 압수된 4억 초과는 다시 0평, 압수 안 됐는데 24평으로 줄어든 사람은 원래 평수로)
-  // 한 번만: 아직 접속 안 해서 타락천사(9단계 악마) 무기를 그대로 가진 사람 목록을 관리자 알림에 남긴다
   setTimeout(async () => { try {
     if (await store.get('__gone_scan_once').catch(() => null)) return;
     await store.txn(['__gone_scan_once'], (m) => { m['__gone_scan_once'] = { id: '__gone_scan_once', at: Date.now() }; });
@@ -291,7 +261,6 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 타락천사 무기를 아직 가진 계정 없음 (이미 다 접속해서 환불됨)', t: Date.now() });
     if (ALERT.add) await ALERT.add(out);
   } catch (e) { console.error('gone scan', e); } }, 9000);
-  // 한 번만 (2): 세이브 말고 다른 기록(경매·백업·압수 백업·지급 기록·알림 등)에 남은 타락천사 무기 흔적 찾기
   setTimeout(async () => { try {
     if (await store.get('__gone_scan2_once').catch(() => null)) return;
     await store.txn(['__gone_scan2_once'], (m) => { m['__gone_scan2_once'] = { id: '__gone_scan2_once', at: Date.now() }; });
@@ -302,7 +271,7 @@ function http(app, { store, auth, accounts }) {
     for (const d of all) {
       if (!d || typeof d.id !== 'string' || !d.id.startsWith('__') || d.id.startsWith('__rpg:') || d.id.startsWith('__gone_')) continue;
       const txt = JSON.stringify(d); if (!RX.test(txt)) continue; RX.lastIndex = 0;
-      const hits = new Map(); // 문서 안에서 무기 흔적 근처의 계정 id 를 찾는다
+      const hits = new Map();
       const walk = (o, owner) => { if (!o || typeof o !== 'object') return; const own = o.uid || o.u || o.s || o.b || owner; for (const k in o) { const v = o[k]; if (typeof v === 'string') { RX.lastIndex = 0; const mm = v.match(RX); if (mm) { const key = String(own || '?'); hits.set(key, (hits.get(key) || new Set())); mm.forEach((x) => hits.get(key).add(x)); } } else walk(v, own); } };
       walk(d, d.uid || (d.id.match(/^__[a-z]+:(.+)$/) || [])[1]);
       for (const [u, set] of hits) out.push({ u, n: nameOf.get(u) || u, k: 'gone', msg: '📦 기록(' + d.id.slice(0, 30) + ')에 타락천사 무기 흔적: ' + [...set].slice(0, 5).join(', '), t: Date.now() });
@@ -310,7 +279,6 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '📦 다른 기록에서도 타락천사 무기 흔적 없음', t: Date.now() });
     if (ALERT.add) await ALERT.add(out.slice(0, 80));
   } catch (e) { console.error('gone scan2', e); } }, 12000);
-  // 한 번만 (3): 천상 지역에 가 본 사람 목록 (타락천사 무기 후보) · 지금 무기·관련 재료 수와 함께
   setTimeout(async () => { try {
     if (await store.get('__gone_scan3_once').catch(() => null)) return;
     await store.txn(['__gone_scan3_once'], (m) => { m['__gone_scan3_once'] = { id: '__gone_scan3_once', at: Date.now() }; });
@@ -319,7 +287,6 @@ function http(app, { store, auth, accounts }) {
       if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || !d.save) continue;
       const S = d.save, F = S.flags || {}; if (!F.w2) continue;
       const M = S.mats || {}, w = S.eq && S.eq.weapon, aq = S.aq && Number.isFinite(+S.aq.i) ? +S.aq.i : 0;
-      // 환불받은 사람은 무기를 끼고 있었다면 무기칸이 비고, 악마 뿔 250·타락 깃털 60·타락 심장 3 이상을 받았다
       const sus = (!w ? 2 : 0) + ((+M.imphorn || 0) >= 250 ? 1 : 0) + ((+M.fdfeather || 0) >= 60 ? 1 : 0) + ((+M.fheart || 0) >= 3 ? 1 : 0);
       rows.push({ sus, u: d.uid, n: cleanName(S.name) || '모험가', msg: `😇 천상 방문 Lv${Math.round(+S.lv || 1)} · 무기 ${w ? w.id + ' +' + (w.plus | 0) : '없음'} · 뿔 ${+M.imphorn || 0} 깃털 ${+M.fdfeather || 0} 심장 ${+M.fheart || 0} · 천상퀘 ${aq} · 의심 ${sus}/5` });
     }
@@ -328,7 +295,6 @@ function http(app, { store, auth, accounts }) {
     if (!out.length) out.push({ u: '', n: '시스템', k: 'gone', msg: '😇 천상 지역에 간 계정 없음', t: Date.now() });
     if (ALERT.add) await ALERT.add(out);
   } catch (e) { console.error('gone scan3', e); } }, 15000);
-  // 사과 지급 대상 고정: 처음 한 번 악마의 뿔 250개 이상인 계정을 저장해 두고, 재시작해도 같은 목록을 쓴다
   (async () => { try {
     let d = await store.get('__gonecomp').catch(() => null);
     if (!d) {
@@ -339,7 +305,6 @@ function http(app, { store, auth, accounts }) {
       if (ALERT.add) setTimeout(() => ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: '🗝 사과 지급(심연의 열쇠 5개) 대상 ' + list.length + '명 고정', t: Date.now() }]).catch(() => {}), 16000);
     }
     for (const u of d.list || []) GONE_COMP.add(u);
-    // 명단을 만든 뒤 저장 기록이 있으면 접속해서 이미 받은 것으로 본다 (한 번만 정해서 저장)
     let k = await store.get('__keyfix').catch(() => null);
     if (!k) {
       const got = [], wait = [], ojw = [], log = [], nn = (v) => String(v || '').normalize('NFC').replace(/\s+/g, '');
@@ -366,7 +331,7 @@ function http(app, { store, auth, accounts }) {
     await store.txn(['__landx3_once'], (m) => { m['__landx3_once'] = { id: '__landx3_once', at: Date.now() }; });
     const bk = await store.get(LSZ).catch(() => null), seized = new Map();
     for (const e of (bk && bk.list) || []) if (e && e.uid && e.land > 0) seized.set(e.uid, e);
-    const cut = new Map(); // landx2 가 줄인 사람 (압수 안 된 사람): 알림 기록에서 원래 평수를 찾는다
+    const cut = new Map();
     const al = await store.get(ALD).catch(() => null);
     for (const a of (al && al.list) || []) { const mm = a && a.k === 'landx' && /밭 정리: (\d+)평 → 24평/.exec(a.msg || ''); if (mm && !seized.has(a.u)) cut.set(a.u, +mm[1]); }
     const done = [];
@@ -389,7 +354,6 @@ function http(app, { store, auth, accounts }) {
     console.log('[rpg] 밭 돌려주기', done.length, '명');
   } catch (e) { console.error('[rpg] 밭 돌려주기 실패', e && e.message); } }, 20000);
   app.get('/api/rpg/admin/landx', wrap(async (req, uid) => { if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } }; const d = await store.get(LSZ).catch(() => null); return { body: { list: (d && d.list) || [] } }; }));
-  // ===== 의심 기록: 저장할 때 이전 저장과 비교해서 말이 안 되게 늘어난 값을 잡는다 =====
   const ALD = '__alerts', alertLast = new Map();
   const wealth = (s) => Math.max(0, +s.gold || 0) + Math.max(0, +(s.bank && s.bank.dep) || 0);
   const petN = (s) => (s.pets && typeof s.pets === 'object' ? Object.values(s.pets).filter((p) => p && +p.lv >= 1).length : 0);
@@ -397,7 +361,7 @@ function http(app, { store, auth, accounts }) {
     const A = GALLOW.get(uid); const al = A && Date.now() - A.t < 86400e3 ? A : { g: 0, lv: 0 };
     const w0 = wealth(old), w1 = wealth(save), gain = w1 - w0 - al.g, nm = cleanName(save.name) || '?';
     const add = (k, msg) => { const key = uid + ':' + k, l = alertLast.get(key) || 0; if (Date.now() - l < 10 * 60e3) return; alertLast.set(key, Date.now()); out.push({ u: uid, n: nm, k, msg, t: Date.now() }); };
-    if (gain > Math.max(2e10, w0 * 20)) { // 한 번에 200억 이상이면서 20배 넘게 → 되돌린다
+    if (gain > Math.max(2e10, w0 * 20)) {
       save.gold = Math.max(0, +old.gold || 0); if (save.bank && typeof save.bank === 'object') save.bank.dep = Math.max(0, +(old.bank && old.bank.dep) || 0);
       add('goldx', `💰 골드 급증을 되돌림 ${Math.round(w0).toLocaleString()} → ${Math.round(w1).toLocaleString()}G`);
     } else if (gain > Math.max(3e8, w0 * 2)) add('gold', `💰 골드 급증 ${Math.round(w0).toLocaleString()} → ${Math.round(w1).toLocaleString()}G`);
@@ -415,7 +379,6 @@ function http(app, { store, auth, accounts }) {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const d = await store.get(ALD); return { body: { list: ((d && d.list) || []).slice().reverse() } };
   }));
-  // 관리자 전용: 모든 유저의 전체 재산(주머니 골드 + 은행 예금 - 빚) 순위
   app.get('/api/rpg/admin/wealth', wrap(async (_req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const rows = (await store.listAll()).filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save && typeof d.save === 'object').map((d) => {
@@ -432,14 +395,12 @@ function http(app, { store, auth, accounts }) {
     await store.txn([ALD], (m) => { m[ALD] = { id: ALD, list: [] }; }); return { body: { ok: true } };
   }));
 
-  // ===== 길드 (최대 10명 · 매일 출석으로 길드 레벨 · 길드 순위) =====
   const GD = '__guilds', G_MAX = 10, G_LV = 30, gNeed = (lv) => 5 * lv, gDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const gFresh = (d) => { d = d || { id: GD }; d.g = d.g || {}; d.by = d.by || {}; return d; };
   const gCache = (d) => { GUILD.by = new Map(Object.entries(d.by || {}).filter(([, gid]) => d.g && d.g[gid]).map(([u, gid]) => [u, d.g[gid].n])); };
   store.get(GD).then((d) => { if (d) gCache(gFresh(d)); }).catch(() => {});
   const gToday = (g) => { if (g.day !== gDay()) { g.day = gDay(); g.att = []; } return g; };
   const meOf = async (uid) => { const d = await store.get(docId(uid)); const s = d && d.save; return { n: cleanName(s && s.name) || '모험가', lv: Math.round(num(s && s.lv, 1, 999)) }; };
-  // 길드 퀘스트: 길드원 모두가 같은 진행도를 함께 채운다 (누가 하다 나가도 다른 사람이 이어서) · 깨면 길드 포인트
   const GQ = [['kill', 300, 10, '몬스터 300마리 잡기'], ['fish', 30, 10, '물고기 30마리 낚기'], ['boss', 5, 20, '보스 5번 잡기'], ['harv', 40, 10, '작물 40칸 수확하기'], ['daily', 10, 15, '일일 의뢰 10번 끝내기'], ['kill', 800, 25, '몬스터 800마리 잡기'], ['boss', 12, 40, '보스 12번 잡기']];
   const GQ_DAY = 3, GQ_CAP = { kill: 120, boss: 3, fish: 5, harv: 30, daily: 3 };
   const gQuest = (g) => { if (!g.q) g.q = { i: 0, c: 0, by: {} }; if (g.qday !== gDay()) { g.qday = gDay(); g.qn = 0; } g.gp = g.gp || 0; return g.q; };
@@ -507,7 +468,7 @@ function http(app, { store, auth, accounts }) {
       const g = d.g[d.by[uid]]; if (!g) return { error: '길드에 들어가 있지 않아요' };
       gToday(g); const mm = g.m.find((x) => x.u === uid); if (mm) { mm.n = me.n; mm.lv = me.lv; }
       if (g.att.includes(uid)) return { error: '오늘은 이미 출석했어요' };
-      g.att.push(uid); const lv0 = g.lv; let xp = 1; if (g.att.length === g.m.length && g.m.length >= 3) xp += 2; // 3명 이상 전원 출석 보너스
+      g.att.push(uid); const lv0 = g.lv; let xp = 1; if (g.att.length === g.m.length && g.m.length >= 3) xp += 2;
       if (g.lv < G_LV) { g.xp += xp; while (g.lv < G_LV && g.xp >= gNeed(g.lv)) { g.xp -= gNeed(g.lv); g.lv++; } if (g.lv >= G_LV) g.xp = 0; }
       return { ok: true, lv: g.lv, up: g.lv > lv0, xp, all: xp > 1 };
     });
@@ -530,8 +491,7 @@ function http(app, { store, auth, accounts }) {
   }));
   app.get('/api/rpg/guildrank', wrap(async () => ({ body: { top: gTop(gFresh(await store.get(GD))) } })));
 
-  // 본인 계정 삭제 (게임 안: 로그인된 상태 + 비밀번호 / 웹: 아이디 + 비밀번호)
-  const wipe = async (id) => { try { await store.remove(docId(id)); await store.remove('__hor:' + id); } catch (e) { console.error('[rpg] 저장 삭제 실패', e.message); } }; // 공포게임 저장도 같이 지운다
+  const wipe = async (id) => { try { await store.remove(docId(id)); await store.remove('__hor:' + id); } catch (e) { console.error('[rpg] 저장 삭제 실패', e.message); } };
   app.post('/api/rpg/deleteme', wrap(async (req, uid) => {
     const r = await accounts.selfDelete(uid, req.body && req.body.pw, true);
     if (r.error) return { status: 400, body: r };
@@ -548,18 +508,15 @@ function http(app, { store, auth, accounts }) {
       await wipe('u-' + user); res.json({ ok: true });
     } catch (e) { console.error('[rpg]', e); res.status(500).json({ error: 'server_error' }); }
   });
-  // 관리자: 신고 목록
   app.get('/api/rpg/admin/reports', wrap(async (_req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const d = await store.get(REPORT_ID); return { body: { list: (d && d.list) || [] } };
   }));
-  // 관리자: 계정 조회 (비밀번호는 돌려주지 않음) + 비밀번호 재설정
   app.get('/api/rpg/admin/lookup', wrap(async (req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const q = String((req.query && req.query.q) || '').slice(0, 40);
     return { body: { list: await accounts.adminFind(q) } };
   }));
-  // 관리자: 유저에게 레벨·골드·장비·아이템 지급 (접속 중이면 바로, 아니면 다음 접속 때)
   const buildGift = (b) => {
     const id = 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const g = { id };
@@ -570,11 +527,10 @@ function http(app, { store, auth, accounts }) {
     if (Array.isArray(b.veh)) { const L = b.veh.filter((x) => typeof x === 'string' && /^[a-z0-9]{1,20}$/.test(x)).slice(0, 10); if (L.length) g.veh = L; }
     const cnt = (o) => { if (!o || typeof o !== 'object' || Array.isArray(o)) return null; const r = {}; let n = 0; for (const k of Object.keys(o).slice(0, 10)) if (/^[a-z0-9]{1,20}$/.test(k)) { const v = Math.round(+o[k] || 0); if (v > 0) { r[k] = Math.min(v, 999); n++; } } return n ? r : null; };
     const c = cnt(b.cons); if (c) g.cons = c; const m = cnt(b.mats); if (m) g.mats = m;
-    if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
+    if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 };
     return g;
   };
   const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
-  // ===== 보상 코드: 관리자가 만들고, 계정마다 코드 하나에 한 번만 받는다 =====
   const CODES = '__rpgcodes';
   const codeKey = (v) => String(v || '').normalize('NFC').replace(/\s/g, '').toUpperCase();
   const codeGet = (d, c) => (d && d.codes && Object.prototype.hasOwnProperty.call(d.codes, c) ? d.codes[c] : null);
@@ -641,7 +597,6 @@ function http(app, { store, auth, accounts }) {
     const live = GIFT.fn ? GIFT.fn(to, g) : 0;
     return { body: { ok: true, live } };
   }));
-  // 관리자: 유저 인벤토리 보기 (마지막으로 저장된 상태)
   app.get('/api/rpg/admin/inv', wrap(async (req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const user = String((req.query && req.query.user) || '').normalize('NFC').trim().toLowerCase();
@@ -650,7 +605,6 @@ function http(app, { store, auth, accounts }) {
     const pick = { name: s.name, lv: s.lv, cls: s.cls, job: s.job, job3: s.job3, gold: s.gold, bank: s.bank ? { dep: s.bank.dep, loan: s.bank.loan } : null, eq: s.eq, bag: s.bag, pots: s.pots, mats: s.mats, veh: s.veh, ride: s.ride, quick: s.quick, pets: s.pets, petOn: s.petOn };
     return { body: { save: pick, t: d.t || 0, online: !!(GIFT.on && GIFT.on(to)) } };
   }));
-  // 관리자: 수업 시간 잠금 설정 (켜기/끄기, 들어올 수 있는 사람)
   app.get('/api/rpg/admin/school', wrap(async (_req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     await schoolLoad(store); return { body: { on: SCHOOL.on, allow: SCHOOL.allow, now: schoolNow() } };
@@ -671,7 +625,6 @@ function http(app, { store, auth, accounts }) {
     SCHOOLGRACE.t = Date.now(); if (SCHOOL.kick) SCHOOL.kick();
     return { body: { ok: true, on: SCHOOL.on, allow: SCHOOL.allow, now: schoolNow() } };
   }));
-  // ===== 강제 로그아웃 (모든 기기) =====
   const RVD = '__revoke';
   store.get(RVD).then((d) => { for (const [u, t] of Object.entries((d && d.m) || {})) auth.setRevoked(u, t); }).catch(() => {});
   const logoutAll = async (id, kick = true) => {
@@ -680,7 +633,6 @@ function http(app, { store, auth, accounts }) {
     const io = RPGX.io;
     try { if (io && kick) for (const ns of [io.of('/'), io.of('/rpg'), io.of('/horror')]) for (const s of ns.sockets.values()) if (s.data && s.data.uid === id) { s.emit('auth:revoked'); s.disconnect(true); } } catch (e) {}
   };
-  // 내 비번 바꾸기: 지금 비번을 확인하고, 다른 기기는 모두 로그아웃 (이 기기는 새 로그인으로 이어서)
   app.post('/api/rpg/chpw', wrap(async (req, uid) => {
     if (limited('cp:' + uid, 5, 600000)) return { status: 429, body: { error: 'too_many' } };
     const o = String((req.body && req.body.old) || ''), n = String((req.body && req.body.pw) || '');
@@ -692,7 +644,6 @@ function http(app, { store, auth, accounts }) {
     await logoutAll(uid, false);
     return { body: { ok: true, token: auth.signSession(uid) } };
   }));
-  // 관리자: 특정 집(예: 대저택)을 가진 사람의 골드·은행·집·탈것 몰수 (되돌릴 수 있게 '__seize'에 백업)
   app.post('/api/rpg/admin/seize', wrap(async (req, uid) => {
     if (!isAdm(uid)) return { status: 403, body: { error: 'forbidden' } };
     const hf = word(String((req.body && req.body.home) || '')); if (!hf) return { status: 400, body: { error: 'bad_home' } };
@@ -704,7 +655,7 @@ function http(app, { store, auth, accounts }) {
         const S = d.save, bk = m[SZ] || { id: SZ, list: [] };
         bk.list.push({ at: now, uid: d.uid, name: S.name, gold: S.gold, bank: S.bank, homes: S.homes, home: S.home, land: S.land, farm: S.farm, veh: S.veh, ride: S.ride }); if (bk.list.length > 500) bk.list.shift(); m[SZ] = bk;
         S.gold = 0; S.bank = { dep: 0, loan: 0, t: now }; S.homes = {}; S.home = null; S.veh = []; S.ride = ''; S.rideOn = null;
-        d.t = now; d.sid = 'seize'; // 켜져 있는 기기의 옛 저장이 덮어쓰지 못하게 (다음 저장은 충돌로 멈춤)
+        d.t = now; d.sid = 'seize';
         done.push(S.name || d.uid);
       });
       const u = id.slice(6); claims.delete(u); if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === u) s2.disconnect(true); } catch (e) {}
@@ -712,7 +663,6 @@ function http(app, { store, auth, accounts }) {
     homes.data = null;
     return { body: { ok: true, n: done.length, names: done } };
   }));
-  // 1회성 (12/9): 관리자 빼고 모든 사람의 🚁 헬기·🏰 대저택 회수, 「김동우」는 🏎 람보르기니·🏡 저택도 회수 (환불 없음 · '__strip1209'에 백업)
   const STRIP = { id: '__strip1209', run: false };
   async function stripOnce() {
     if (STRIP.run) return; STRIP.run = true;
@@ -733,9 +683,9 @@ function http(app, { store, auth, accounts }) {
           if (vt.includes(S.ride)) { S.ride = ''; S.rideOn = null; }
           if (S.homes && typeof S.homes === 'object') {
             for (const k of ht) delete S.homes[k];
-            if (S.home && ht.includes(S.home.t)) { const nt = ['mansion', 'small', 'cabin', 'container', 'tent'].find((k) => S.homes[k]); if (nt) S.home.t = nt; else S.home = null; } // 남은 집 중 제일 좋은 집으로 (자리는 그대로)
+            if (S.home && ht.includes(S.home.t)) { const nt = ['mansion', 'small', 'cabin', 'container', 'tent'].find((k) => S.homes[k]); if (nt) S.home.t = nt; else S.home = null; }
           }
-          d.t = now; d.sid = 'strip1209'; // 켜져 있는 기기의 옛 저장이 덮어쓰지 못하게
+          d.t = now; d.sid = 'strip1209';
           done.push(S.name || d.uid);
         });
         claims.delete(u); if (RPGX.io) try { for (const s2 of RPGX.io.of('/rpg').sockets.values()) if (s2.data && s2.data.uid === u) s2.disconnect(true); } catch (e) {}
@@ -760,11 +710,10 @@ function http(app, { store, auth, accounts }) {
     if (!user) return { status: 400, body: { error: 'bad_user' } };
     const r = await accounts.adminSetPw('u-' + user, pw);
     if (r.error) return { status: 400, body: r };
-    await logoutAll('u-' + user); // 비번을 바꾸면 켜져 있던 모든 기기도 로그아웃
+    await logoutAll('u-' + user);
     return { body: { ok: true } };
   }));
 
-  // 이어하기 직전: 같은 계정으로 켜져 있는 다른 기기에 지금까지 저장하고 멈추라고 알린다
   app.post('/api/rpg/takeover', wrap(async (_req, uid) => {
     if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
     return { body: { ok: true, n: TAKE.fn ? TAKE.fn(uid) : 0 } };
@@ -779,11 +728,10 @@ function http(app, { store, auth, accounts }) {
     return { body: { ok: true } };
   }));
 
-  // 끝없는 평야의 집·밭: 모든 캐릭터 저장에서 모아 보여준다 (10초 캐시) — 주인이 접속하지 않아도 보인다
   const HOUSE_T = new Set(['tent', 'container', 'cabin', 'small', 'mansion', 'grand']);
   const CROP_T = new Set(['potato', 'carrot', 'tomato', 'corn', 'strawberry', 'watermelon', 'pumpkin', 'goldapple']);
   let homes = { t: 0, data: null };
-  const ANIMAL_T = new Set(['pig', 'cow', 'chicken', 'dog']); // 농장 가축
+  const ANIMAL_T = new Set(['pig', 'cow', 'chicken', 'dog']);
   app.get('/api/rpg/homes', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -793,7 +741,7 @@ function http(app, { store, auth, accounts }) {
         for (const d of await store.listAll()) {
           if (!d || typeof d.id !== 'string' || !d.id.startsWith('__rpg:') || !d.save || typeof d.save !== 'object') continue;
           const h = d.save.home; if (!h || typeof h !== 'object' || !HOUSE_T.has(h.t)) continue;
-          if (!d.save.flags || !d.save.flags.homeRef1) continue; // 환불 전(옛 규칙) 집은 주인이 접속하면 사라지므로 빼 둔다
+          if (!d.save.flags || !d.save.flags.homeRef1) continue;
           const farm = Array.isArray(d.save.farm) ? d.save.farm.slice(0, 80).map((f) => (f && CROP_T.has(f.c) ? [f.c, Math.round(num(f.t, 0, 1e14)), f.w === 0 ? 0 : 1] : 0)) : [];
           out.push({ u: String(d.uid || d.id).slice(0, 40), n: cleanName(d.save.name) || '모험가', t: h.t, x: Math.round(num(h.x, 0, 200000)), y: Math.round(num(h.y, 0, 200000)), f: farm, a: d.save.animal && ANIMAL_T.has(d.save.animal.k) ? d.save.animal.k : '' });
         }
@@ -803,9 +751,8 @@ function http(app, { store, auth, accounts }) {
       res.json({ now: Date.now(), list: homes.data });
     } catch (e) { res.status(500).json({ error: 'server' }); }
   });
-  // 집 자리 잡기: 서버가 최신 저장 + 방금 잡은 자리까지 보고 겹치는지 판정한다 (동시에 지어도 겹치지 않게)
-  const claims = new Map(); // uid → { x, y, n, t }
-  const homeRect = (x, y) => ({ x0: x - 158 - 16, x1: x + 158 + 30 + 6 * 32 + 16, y0: y - 208 - 16, y1: y + 9 * 32 }); // 대저택 + 밭 60평 크기
+  const claims = new Map();
+  const homeRect = (x, y) => ({ x0: x - 158 - 16, x1: x + 158 + 30 + 6 * 32 + 16, y0: y - 208 - 16, y1: y + 9 * 32 });
   app.post('/api/rpg/home/claim', wrap(async (req, uid) => {
     const b = req.body || {};
     const x = Math.round(num(b.x, 0, 200000)), y = Math.round(num(b.y, 0, 200000)), n = cleanName(b.n) || '모험가';
@@ -820,12 +767,9 @@ function http(app, { store, auth, accounts }) {
     for (const [u, c] of claims) { if (now - c.t > 180000) { claims.delete(u); continue; } if (u !== uid) { const i = others.findIndex((o) => o.u === u); if (i >= 0) others.splice(i, 1); others.push(c); } }
     const a = homeRect(x, y);
     for (const o of others) { const r = homeRect(o.x, o.y); if (a.x0 < r.x1 && r.x0 < a.x1 && a.y0 < r.y1 && r.y0 < a.y1) return { status: 409, body: { error: 'clash', n: o.n } }; }
-    claims.set(uid, { x, y, n, t: now, u: uid }); homes.data = null; // 다른 사람 목록에도 바로 보이게
+    claims.set(uid, { x, y, n, t: now, u: uid }); homes.data = null;
     return { body: { ok: true } };
   }));
-  // ===== 경매장 =====
-  // 물건은 올릴 때 서버가 맡고(올린 사람 가방에서 빠짐), 입찰한 돈도 그때 빠진다.
-  // 더 높은 입찰이 오면 앞사람 돈은 돌려주고, 끝나면 낙찰자에게 물건·판 사람에게 돈(수수료 5%)을 지급으로 보낸다.
   let aucNext = 0;
   const AUC = '__auction', AUC_DUR = [60, 1200, 3600, 43200], AUC_FEE = 0.05, AUC_MAX = 10;
   const sendGift = async (to, g) => {
@@ -842,7 +786,6 @@ function http(app, { store, auth, accounts }) {
     if (k === 'm' || k === 'p') { const n = Math.round(num(it.n, 1, 1e6)); return n >= 1 ? { k, id, n } : null; }
     return null;
   };
-  // ===== 주간 보스 순위: 가장 빨리 잡은 파티 (이번 주 · 역대) =====
   const RRK = '__raidrank', rWeek = () => Math.floor((Date.now() + 9 * 3600e3 + 3 * 86400e3) / (7 * 86400e3));
   app.get('/api/rpg/raidrank', wrap(async () => { const d = (await store.get(RRK)) || {}; const w = rWeek(); return { body: { w, cur: d.w === w ? d.cur || {} : {}, best: d.best || {} } }; }));
   app.post('/api/rpg/raidrank', wrap(async (req, uid) => {
@@ -862,7 +805,6 @@ function http(app, { store, auth, accounts }) {
   }));
   const aucLoad = async () => { const d = await store.get(AUC); return d && Array.isArray(d.list) ? d.list : []; };
   app.get('/api/rpg/auc', wrap(async () => ({ body: { now: Date.now(), list: await aucLoad() } })));
-  // 경매는 80레벨부터 (올리기 · 입찰). 저장된 레벨로 확인한다
   const AUC_LV = 80, aucLow = async (uid) => { if (uid === ADMIN_ID) return false; const d = await store.get(docId(uid)); return !(d && d.save && +d.save.lv >= AUC_LV); };
   app.post('/api/rpg/auc/list', wrap(async (req, uid) => {
     if (await aucLow(uid)) return { status: 409, body: { error: 'lv' } };
@@ -898,7 +840,7 @@ function http(app, { store, auth, accounts }) {
       if (amt < need) { err = 'low'; return; }
       if (r.b) prev = { u: r.b, amt: r.bid };
       r.bid = amt; r.b = uid; r.bn = cleanName(b.n) || '모험가';
-      if (r.end - Date.now() < 30000) r.end = Date.now() + 30000; // 끝나기 직전 입찰이면 30초 연장
+      if (r.end - Date.now() < 30000) r.end = Date.now() + 30000;
       row = r; m[AUC] = d;
     });
     if (err) return { status: 409, body: { error: err } };
@@ -917,7 +859,6 @@ function http(app, { store, auth, accounts }) {
     await sendGift(uid, { auc: { it: row.it, msg: '경매를 취소해서 물건을 돌려받았어요' } });
     return { body: { ok: true } };
   }));
-  // 한 번만: 칭호 wjhself 를 가진 계정이 누구인지 관리자 알림에 남긴다
   setTimeout(async () => { try {
     const F = '__wjhwho1222'; if (await store.get(F).catch(() => null)) return;
     const all = await store.listAll(), dn = new Map(); for (const x of all) if (x && typeof x.id === 'string' && x.id.startsWith('__rpggrant:')) dn.set(x.id.slice(11), x.done || []);
@@ -925,7 +866,6 @@ function http(app, { store, auth, accounts }) {
     let mine = false; await store.txn([F], (m) => { if (!m[F]) { m[F] = { id: F, at: Date.now() }; mine = true; } });
     if (mine && ALERT.add) await ALERT.add([{ u: L[0] ? L[0].uid : '', n: '시스템', k: 'gone', msg: ('💰 골드 5000만·예금 0 대상: ' + (L.map((x) => (cleanName(x.save.name) || '모험가') + ' (' + String(x.uid).replace(/^u-/, '') + ')').join(', ') || '없음')).slice(0, 400), t: Date.now() }]);
   } catch (e) { console.error('wjhwho', e); } }, 8000);
-  // 한 번만 (12/22): 경매에 올라온 심연의 열쇠를 모두 없앤다 (입찰금은 전액 환불, 없앤 줄은 '__auchkey1222' 에 백업)
   setTimeout(async () => { try {
     const F = '__auchkey1222'; if (await store.get(F).catch(() => null)) return;
     let cut = null;
@@ -941,7 +881,6 @@ function http(app, { store, auth, accounts }) {
     }
     if (ALERT.add) await ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: ('🗝 경매 열쇠 정리: ' + cut.length + '건 · ' + cut.reduce((a, r) => a + (r.it.n || 0), 0) + '개 없앰' + (cut.length ? ' (' + cut.map((r) => r.sn + ' ' + r.it.n).join(', ') + ')' : '')).slice(0, 600), t: Date.now() }]);
   } catch (e) { console.error('auchkey', e); } }, 7000);
-  // 한 번만 (12/22): 「무아지경」 골드 1억 회수 (지갑에서 먼저, 모자라면 은행 예금에서)
   setTimeout(async () => { try {
     const F = '__mua1222'; if (await store.get(F).catch(() => null)) return;
     const nn = (v) => String(v || '').normalize('NFC').replace(/\s+/g, ''), W = '무아지경';
@@ -955,14 +894,13 @@ function http(app, { store, auth, accounts }) {
     else if (c.length) { const S = c[0].save; await sendGift(c[0].uid, { goldSub: 1e8 }); msg = '1억 회수 예약 (지금 지갑 ' + Math.round(+S.gold || 0).toLocaleString() + 'G · 예금 ' + Math.round((S.bank && +S.bank.dep) || 0).toLocaleString() + 'G)'; }
     if (ALERT.add) await ALERT.add([{ u: c.length === 1 ? c[0].uid : '', n: '시스템', k: 'gone', msg: '💰 무아지경: ' + msg, t: Date.now() }]);
   } catch (e) { console.error('mua', e); } }, 10000);
-  // 끝난 경매 정산 (5초마다)
   let aucBusy = false;
   setInterval(async () => {
-    if (aucBusy || Date.now() < aucNext) return; aucBusy = true; // 끝날 경매가 없으면 데이터베이스를 건드리지 않는다 (DB가 잠들 수 있게)
+    if (aucBusy || Date.now() < aucNext) return; aucBusy = true;
     try {
       let done = [], nx = Infinity;
       await store.txn([AUC], (m) => { const d = m[AUC]; if (!d || !d.list || !d.list.length) return; const now = Date.now(); done = d.list.filter((x) => x.end <= now); d.list = d.list.filter((x) => x.end > now); for (const x of d.list) nx = Math.min(nx, x.end); if (!done.length) return; m[AUC] = d; });
-      aucNext = Math.min(nx, Date.now() + 10 * 60000); // 다른 서버에서 올린 경매도 있을 수 있어 늦어도 10분마다 한 번은 확인
+      aucNext = Math.min(nx, Date.now() + 10 * 60000);
       for (const r of done) {
         if (r.b) {
           await sendGift(r.b, { auc: { it: r.it, msg: '경매에서 낙찰받았어요!' } });
@@ -973,7 +911,6 @@ function http(app, { store, auth, accounts }) {
     aucBusy = false;
   }, 5000);
 
-  // 순위: 돈·레벨 상위 10명 (20초 캐시, 로그인 없이 볼 수 있다)
   let rank = { t: 0, data: null };
   app.get('/api/rpg/rank', async (req, res) => {
     try {
@@ -982,7 +919,7 @@ function http(app, { store, auth, accounts }) {
       if (!rank.data || Date.now() - rank.t > 20000) {
         const rows = (await store.listAll())
           .filter((d) => d && typeof d.id === 'string' && d.id.startsWith('__rpg:') && d.save && typeof d.save === 'object')
-          .filter((d) => d.uid !== ADMIN_ID) // 관리자는 순위에서 뺀다
+          .filter((d) => d.uid !== ADMIN_ID)
           .map((d) => ({ uid: d.uid, name: cleanName(d.save.name) || '모험가', lv: Math.round(num(d.save.lv, 1, 999)), exp: num(d.save.exp, 0, 1e12), gold: Math.round(num(d.save.gold, 0, 1e12) + num(d.save.bank && d.save.bank.dep, 0, 1e12)), cls: word(d.save.cls), job: word(d.save.job), pvw: Math.round(num(d.save.pvw, 0, 1e6)), pvl: Math.round(num(d.save.pvl, 0, 1e6)), pw: Math.round(num(d.save.pw, 0, 1e9)), debt: Math.round(num(d.save.bank && d.save.bank.loan, 0, 1e12)) }));
         const gold = rows.slice().sort((a, b) => b.gold - a.gold || b.lv - a.lv).slice(0, 10);
         const lv = rows.slice().sort((a, b) => b.lv - a.lv || b.exp - a.exp).slice(0, 10);
@@ -998,7 +935,6 @@ function http(app, { store, auth, accounts }) {
     } catch (e) { console.error('[rpg]', e && e.stack || e); res.status(500).json({ error: 'server_error' }); }
   });
 
-  // 화면: GitHub Pages 의 index.html 을 1분 캐시로 내려준다. 나머지 파일(음악 등)은 Pages 로 넘긴다.
   let page = { html: '', t: 0 };
   const loadPage = async () => {
     if (page.html && Date.now() - page.t < 60000) return page.html;
@@ -1010,18 +946,15 @@ function http(app, { store, auth, accounts }) {
     return page.html;
   };
   app.get('/rpg', async (req, res) => {
-    // 게임 화면은 GitHub Pages에서 바로 받는다 (Render 전송량 절약). RPG_SERVE_HERE=1 이면 예전처럼 여기서 내려준다
     if (!process.env.RPG_SERVE_HERE) { const q = req.originalUrl.indexOf('?'); return res.redirect(302, PAGES + (q >= 0 ? req.originalUrl.slice(q) : '')); }
-    if (!req.originalUrl.split('?')[0].endsWith('/')) return res.redirect('/rpg/'); // 끝에 / 가 있어야 음악 등 상대 경로가 맞는다
+    if (!req.originalUrl.split('?')[0].endsWith('/')) return res.redirect('/rpg/');
     const html = await loadPage();
     if (!html) return res.status(502).type('text/plain; charset=utf-8').send('도파민 RPG 화면을 불러오지 못했어요. 잠시 후 새로고침해 주세요.');
     res.setHeader('Cache-Control', 'no-cache');
     res.type('html').send(html);
   });
-  // 플레이스토어용: 개인정보처리방침 · 계정 삭제 페이지
   app.get('/rpg/privacy', (_req, res) => { res.type('html').send(PRIVACY_HTML.replace(/{{CONTACT}}/g, CONTACT)); });
   app.get('/rpg/delete', (_req, res) => { res.type('html').send(DELETE_HTML.replace(/{{CONTACT}}/g, CONTACT)); });
-  // 앱 설치용 파일(매니페스트·서비스 워커·아이콘)은 같은 주소에서 직접 내려준다 (서비스 워커는 다른 주소로 넘기면 안 된다)
   const APPF = { 'manifest.webmanifest': 'application/manifest+json', 'sw.js': 'application/javascript', 'icon-192.png': 'image/png', 'icon-512.png': 'image/png' }; const appCache = new Map();
   app.get('/rpg/:file', async (req, res, next) => {
     const f = req.params.file, type = APPF[f]; if (!type) return next();
@@ -1030,7 +963,6 @@ function http(app, { store, auth, accounts }) {
     if (!c) return res.status(502).end();
     res.setHeader('Cache-Control', f === 'sw.js' ? 'no-cache' : 'public, max-age=3600'); res.type(type).send(c.b);
   });
-  // 플레이스토어 앱(TWA)이 이 사이트의 주인임을 확인하는 파일. Render 환경변수 RPG_APP_SHA256 에 서명 지문을 넣는다
   app.get('/.well-known/assetlinks.json', (_req, res) => {
     const fp = String(process.env.RPG_APP_SHA256 || '').split(',').map((x) => x.trim()).filter(Boolean);
     res.json(fp.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: process.env.RPG_APP_PKG || 'com.dobakrpg.app', sha256_cert_fingerprints: fp } }] : []);
@@ -1041,14 +973,10 @@ function http(app, { store, auth, accounts }) {
   });
 }
 
-/** 실시간: 같은 맵의 다른 플레이어 보여주기 */
 function attach(io, { auth, accounts, store }) {
   RPGX.io = io;
   if (store) linkByNick(store, '주시완').then((r) => { linkStatus = r; console.log('[rpg] 주시완 계정 연동:', r); }).catch((e) => { linkStatus = 'error'; console.error('[rpg] 연동 오류', e.message); });
   const ns = io.of('/rpg');
-  // ===== 서버 이벤트: 매일 23시 평화의 마을에 거대 슬라임 =====
-  // 1마리 → 2 → 4 → 8 → 16 → 32 → 64 마리로 분열. 기여도(준 피해)에 따라 80만 골드 · 슬라임 점액 1만 개 · 레벨 9 만큼의 경험치를 나눈다.
-  // 서버(채널)마다 따로 진행 — 다른 채널과는 아무것도 공유하지 않는다
   const EVTS = new Map(); const EVTW = { warned: '' };
   const evtOf = (ch) => { let E = EVTS.get(ch); if (!E) { E = { on: false, stage: 0, t: 0, stageT: 0, contrib: new Map(), names: new Map(), day: '', startedAt: '' }; EVTS.set(ch, E); } return E; };
   const chEmit = (ch, ev, d) => { for (const s of byUid.values()) if (s.data.ch === ch) s.emit(ev, d); };
@@ -1061,8 +989,7 @@ function attach(io, { auth, accounts, store }) {
     list.forEach(([u, c], i) => { const q = byUid.get(u); if (!q) return; const sh = c / total; q.emit('evt:reward', { gold: Math.round(800000 * sh * f), gel: Math.round(10000 * sh * f), lv: Math.round(9 * sh * f * 100) / 100, pct: Math.round(sh * 1000) / 10, rank: i + 1, n: list.length, full: full ? 1 : 0 }); });
   };
   const evtRank = (E) => { const list = [...E.contrib.entries()].filter(([u]) => u !== ADMIN_ID).sort((a, b) => b[1] - a[1]); const total = list.reduce((a, x) => a + x[1], 0) || 1; return list.slice(0, 40).map(([u, c]) => [u, E.names.get(u) || '?', Math.round(c / total * 1000) / 10]); };
-  const EVT_MS = 12 * 60e3; // 한 판은 최대 12분
-  // ===== 황금 돼지 이벤트: 관리자가 열면 모든 채널의 평화의 마을에 나타난다 (위치는 씨앗과 시간으로 화면마다 똑같이 계산) =====
+  const EVT_MS = 12 * 60e3;
   const PIG = { t0: 0, dur: 0, seed: 1 };
   const pigOn = () => PIG.dur > 0 && Date.now() - PIG.t0 < PIG.dur * 1000;
   const pigInfo = () => ({ on: 1, t: Date.now() - PIG.t0, dur: PIG.dur, seed: PIG.seed });
@@ -1082,47 +1009,40 @@ function attach(io, { auth, accounts, store }) {
       if (E.on) chEmit(ch, 'evt:rank', { stage: E.stage, list: evtRank(E) });
     }
   }, 2000).unref?.();
-  // 달콩빔 하루 사용 횟수 (한국 시간 기준 날짜마다 10번)
   const dkCount = new Map(); const kstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const dkLeft = (u) => { const day = kstDay(); let c = dkCount.get(u); if (!c || c.day !== day) { c = { day, n: 0 }; dkCount.set(u, c); } return Math.max(0, 10 - c.n); };
-  // 마을 표지판: 관리자만 고칠 수 있고 모두에게 보인다 (계정 저장소의 '__rpgsigns' 문서에 저장)
   const SIGN_ID = '__rpgsigns'; const SIGN_MAPS = ['village', 'sea']; let signs = {};
   if (store) store.get(SIGN_ID).then((d) => { if (d && d.signs) signs = d.signs; }).catch(() => {});
   const signSave = async () => { try { if (store) await store.txn([SIGN_ID], (m) => { m[SIGN_ID] = { id: SIGN_ID, signs }; }); } catch (e) { console.error('[rpg] 표지판 저장 실패', e.message); } ns.emit('signs', signs); };
-  const byUid = new Map(); // uid -> socket
-  const TODAY = { day: '', m: new Map() }; // 오늘(한국 시간) 접속한 계정 uid -> 닉네임
+  const byUid = new Map();
+  const TODAY = { day: '', m: new Map() };
   GIFT.on = (uid) => byUid.has(uid);
   NOTE.fn = (uid, msg) => { const o = byUid.get(uid); if (o) o.emit('g:note', msg); };
   ALERT.fn = (a) => { const o = byUid.get(ADMIN_ID); if (o) o.emit('adm:alert', a); };
   GIFT.fn = (uid, g) => { const o = byUid.get(uid); if (!o) return 0; o.emit('gift', g); return 1; };
   TAKE.fn = (uid) => { const o = byUid.get(uid); if (!o) return 0; o.emit('takeover'); return 1; };
-  const duels = new Map(); let pend = []; let lobbies = []; const pads = new Map(); // 마을 결투장 발판: ch → { 0: uid, 1: uid, tm } // 결투 신청 · 1:다수 결투 대기실
-  const CERR_LAST = new Map(); // 게임 화면 오류 알림 (사람마다 1분에 한 번)
-  const trades = new Map(); // 거래
-  // ===== 부계정 막기: 같은 기기(브라우저)에서 접속한 적 있는 계정끼리는 거래·경매를 못 한다 =====
+  const duels = new Map(); let pend = []; let lobbies = []; const pads = new Map();
+  const CERR_LAST = new Map();
+  const trades = new Map();
   const DEVD = '__devs'; let DEV = null, devDirty = false;
   const devLoad = async () => { if (DEV) return DEV; const d = await store.get(DEVD).catch(() => null); DEV = new Map(Object.entries((d && d.m) || {})); return DEV; };
   const devNote = async (uid, dv) => { dv = String(dv || '').replace(/[^a-z0-9]/gi, '').slice(0, 32); if (dv.length < 8) return; const M = await devLoad(); const l = M.get(dv) || []; if (!l.includes(uid)) { l.push(uid); if (l.length > 30) l.shift(); M.set(dv, l); devDirty = true; } };
   setInterval(() => { if (!devDirty || !DEV) return; devDirty = false; store.txn([DEVD], (m) => { m[DEVD] = { id: DEVD, m: Object.fromEntries(DEV) }; }).catch(() => { devDirty = true; }); }, 20000);
   const sameDev = (a, b) => { if (!DEV || !a || !b || a === b) return false; for (const l of DEV.values()) if (l.includes(a) && l.includes(b)) return true; return false; };
-  // 닉네임에 「이태희」가 들어간 계정끼리는 부계정 거래 제한을 받지 않는다
-  const TSUB = new Map(); // uid -> 이태희 부계 여부
+  const TSUB = new Map();
   const tsubNote = (uid, nick) => { if (uid) TSUB.set(uid, String(nick || '').includes('이태희')); };
   const tsubIs = async (uid) => { if (!uid) return false; if (!TSUB.has(uid)) { try { const a = await accounts.get(uid); tsubNote(uid, a && a.nick); } catch (e) { return false; } } return !!TSUB.get(uid); };
   const sameDevX = (a, b) => sameDev(a, b) && !(TSUB.get(a) && TSUB.get(b));
   RPGX.sameDev = sameDevX; RPGX.devNote = devNote; RPGX.devSame = async (a, b) => { try { await devLoad(); } catch (e) {} return sameDev(a, b); }; RPGX.tsubIs = tsubIs;
-  const raidPend = new Map(); // 파티 id -> 레이드 준비 중
-  const parties = new Map(); // 파티 id -> { lead, m: [uid...] }  (최대 4명)
+  const raidPend = new Map();
+  const parties = new Map();
   const partyOf = (u) => { for (const [id, T] of parties) if (T.m.includes(u)) return id; return null; };
   const ptSend = (id) => { const T = parties.get(id); if (!T) return; for (const u of T.m) { const q = byUid.get(u); if (q) q.emit('pt:upd', { id, lead: T.lead, m: T.m }); } };
   const ptLeave = (u) => { const id = partyOf(u); if (!id) return; const T = parties.get(id); T.m = T.m.filter((x) => x !== u); const q = byUid.get(u); if (q) q.emit('pt:upd', null);
     if (T.m.length < 2) { for (const x of T.m) { const z = byUid.get(x); if (z) z.emit('pt:upd', null); } parties.delete(id); return; }
     if (T.lead === u) T.lead = T.m[0]; ptSend(id); };
-  // 같이 사냥: 맵마다 '방장' 한 명이 몬스터를 움직이고, 나머지는 방장이 보내주는 몬스터 상태를 보며 때린 내용을 방장에게 보낸다.
-  const hosts = new Map(); // 방(채널|맵) -> uid
-  // 방마다 마지막 몬스터 상태를 기억한다: 방장이 자리를 비운 사이 들어온 사람이 방장이 되면 이 상태를 이어받는다
-  // (예전엔 새 사람 화면의 새 보스로 바뀌어서 체력이 100%로 돌아가고 보스가 안 죽었다)
-  const esSnap = new Map(); // 방 -> Map(몬스터 id -> [id,종류,x,y,hp,max,표시,공격력])
+  const hosts = new Map();
+  const esSnap = new Map();
   const snapIn = (m, l) => {
     if (Array.isArray(l)) { const M = new Map(); for (const a of l) if (Array.isArray(a) && a.length >= 8 && a.length < 12) M.set(String(a[0]), a.slice(0, 8)); esSnap.set(m, M); return; }
     const M = esSnap.get(m); if (!M) return;
@@ -1130,22 +1050,19 @@ function attach(io, { auth, accounts, store }) {
     for (const g of l.g) M.delete(String(g));
   };
   const snapOut = (m) => { const M = esSnap.get(m); return M && M.size ? [...M.values()] : undefined; };
-  const snapGc = (m) => { for (const s of byUid.values()) if (s.data.room === m) return; esSnap.delete(m); }; // 아무도 없으면 잊는다 (다시 들어오면 새 보스)
-  const esAt = new Map(); // 방 -> 방장이 마지막으로 몬스터 상태를 보낸 시각 (멈춘 방장 찾기)
-  // ===== 채널(서버 #1~#15): 채널마다 최대 12명, 같은 채널 사람끼리만 같은 맵에서 보인다 =====
+  const snapGc = (m) => { for (const s of byUid.values()) if (s.data.room === m) return; esSnap.delete(m); };
+  const esAt = new Map();
   const CH_N = 15, CH_MAX = 12, CH1_PW = process.env.RPG_CH1_PW || '잠신중';
   const baseOf = (r) => String(r || '').slice(String(r || '').indexOf('|') + 1);
-  const roomOf = (ch, map) => ch + '|' + map; // 결투장·광산도 채널마다 따로
+  const roomOf = (ch, map) => ch + '|' + map;
   const chCount = () => { const c = new Array(CH_N + 1).fill(0); for (const s of byUid.values()) if (s.data.ch) c[s.data.ch]++; return c; };
-  const bossDead = new Map(); // map -> 보스가 쓰러진 시각 (다시 나타나기까지 10초)
+  const bossDead = new Map();
   const bd = (m) => (bossDead.has(m) ? Date.now() - bossDead.get(m) : null);
   const hostOk = (m) => { const s = byUid.get(hosts.get(m)); return !!(s && s.data.room === m); };
-  const stuckAt = new Map(); // 방 -> 굳은 보스를 넘겨준 시각
+  const stuckAt = new Map();
   const pickHost = (m, force) => {
     snapGc(m); const cur = hosts.get(m), list = [...byUid.values()].filter((s) => s.data.room === m);
     const vmax = list.reduce((a, s) => (String(s.data.v || '') > a ? String(s.data.v || '') : a), '');
-    // 방장은 최신 버전 게임을 쓰는 사람 중에서 고른다 (옛날 화면이 방장이면 새 몬스터가 사라진다)
-    // 쓰러진 사람이 방장이면 살아 있는 사람에게 넘긴다 (보스가 굳어 체력이 안 닳던 문제)
     const fresh = list.filter((s) => String(s.data.v || '') === vmax), alive = fresh.find((s) => !s.data.idle && !s.data.dead);
     if (!force && hostOk(m) && !byUid.get(cur).data.idle && String(byUid.get(cur).data.v || '') >= vmax && !(byUid.get(cur).data.dead && alive)) return;
     const next = (force && byUid.get(force) && byUid.get(force).data.room === m ? byUid.get(force) : null) || alive || fresh.find((s) => !s.data.idle) || list.find((s) => !s.data.idle) || (hostOk(m) ? null : list[0]);
@@ -1166,7 +1083,6 @@ function attach(io, { auth, accounts, store }) {
       next();
     } catch (e) { next(new Error('server_error')); }
   });
-  // 수업 시간이 되면 들어와 있던 사람도 저장시키고 내보낸다
   SCHOOL.kick = () => { for (const s2 of ns.sockets.values()) { const se = s2.data && schoolBlocked(s2.data.uid); if (se) { s2.emit('school', { end: se }); setTimeout(() => { try { s2.disconnect(true); } catch (e) {} }, 4000); } } };
   { let was = false; setInterval(() => { const n = schoolNow().lock && SCHOOL.on; if (n && !was) SCHOOLGRACE.t = Date.now(); if (n) SCHOOL.kick(); was = n; }, 20000).unref?.(); }
   ns.on('connection', (socket) => {
@@ -1174,16 +1090,15 @@ function attach(io, { auth, accounts, store }) {
     socket.data.v = String((socket.handshake.auth && socket.handshake.auth.v) || '').slice(0, 20);
     devNote(uid, socket.handshake.auth && socket.handshake.auth.dv).catch(() => {});
     const old = byUid.get(uid);
-    if (old && old !== socket) { old.emit('kicked'); old.disconnect(true); } // 같은 계정은 한 곳에서만
+    if (old && old !== socket) { old.emit('kicked'); old.disconnect(true); }
     byUid.set(uid, socket);
     { const day = kstDay(); if (TODAY.day !== day) { TODAY.day = day; TODAY.m.clear(); } TODAY.m.set(uid, socket.data.nick || ''); }
     socket.data.p = null; socket.data.map = ''; socket.data.room = '';
-    { const c = chCount(); let ch = 0; for (let i = 2; i <= CH_N; i++) if (c[i] < CH_MAX) { ch = i; break; } // 1번 서버는 비밀번호가 있어야 들어간다
-      { const A = socket.handshake.auth || {}, w = Math.floor(+A.ch); // 서버를 옮기고 새로고침했으면 그 서버로 바로 들어간다
+    { const c = chCount(); let ch = 0; for (let i = 2; i <= CH_N; i++) if (c[i] < CH_MAX) { ch = i; break; }
+      { const A = socket.handshake.auth || {}, w = Math.floor(+A.ch);
         if (w >= 1 && w <= CH_N && c[w] < CH_MAX && (w !== 1 || String(A.pw || '') === CH1_PW)) ch = w; }
       if (!ch) { socket.emit('full'); setTimeout(() => socket.disconnect(true), 300); return; }
       socket.data.ch = ch; socket.emit('ch', { ch, n: CH_N, max: CH_MAX }); socket.emit('n', chCount()[ch]); }
-    // 채널 목록 · 채널 옮기기
     socket.on('ch:list', () => { const c = chCount(); socket.emit('ch:list', { cur: socket.data.ch, c: c.slice(1), max: CH_MAX, lock: [1] }); });
     socket.on('ch:set', (n, pw) => {
       if (n && typeof n === 'object') { pw = n.pw; n = n.ch; }
@@ -1207,7 +1122,7 @@ function attach(io, { auth, accounts, store }) {
         const old = socket.data.room;
         if (old) socket.leave('m:' + old);
         socket.join('m:' + room); socket.data.map = map; socket.data.room = room;
-        for (const q of byUid.values()) if (q.data.ride === uid && q.data.ch === socket.data.ch) q.emit('ride:map', { m: map, x: Math.round(num(d.x, 0, 200000)), y: Math.round(num(d.y, 0, 200000)) }); // 뒤에 탄 사람도 같이 이동
+        for (const q of byUid.values()) if (q.data.ride === uid && q.data.ch === socket.data.ch) q.emit('ride:map', { m: map, x: Math.round(num(d.x, 0, 200000)), y: Math.round(num(d.y, 0, 200000)) });
         if (socket.data.ride) { const dr = byUid.get(socket.data.ride); if (!dr || dr.data.room !== room) { socket.data.ride = null; socket.emit('ride:off', {}); } }
         if (old) pickHost(old);
         if (socket.data.endTrades) socket.data.endTrades('상대가 다른 곳으로 이동했어요');
@@ -1216,50 +1131,46 @@ function attach(io, { auth, accounts, store }) {
         if (!hostOk(room) || byUid.get(hosts.get(room)).data.idle) { const o = byUid.get(hosts.get(room)); if (o && o !== socket && o.data.room === room) o.emit('host', { m: map, h: 0 }); hosts.set(room, uid); }
         { const h = hosts.get(room) === uid ? 1 : 0; socket.emit('host', { m: map, h, bd: bd(room), es: h ? snapOut(room) : undefined }); }
       }
-      socket.data.labor = Math.round(num(d.lb, 0, 1e13)); // 강제노동 중이면 남은 빚 (0이면 노동 아님) · 거래 금지, 보석 대상
+      socket.data.labor = Math.round(num(d.lb, 0, 1e13));
       if (d.n && PROF.nameBad(String(d.n)) && !socket.data.rnSent) { socket.data.rnSent = 1; socket.emit('rename', { n: '모험가' }); }
-      socket.data.pk = d.pk || PK_ALWAYS.has(cleanName(d.n)) ? 1 : 0; // 정해진 캐릭터는 PvP 항상 켬
+      socket.data.pk = d.pk || PK_ALWAYS.has(cleanName(d.n)) ? 1 : 0;
       socket.data.p = [
         uid, cleanName(d.n) || socket.data.nick, word(d.r), word(d.c), word(d.j), Math.round(num(d.l, 1, 999)),
-        Math.round(num(d.x, 0, 200000)), Math.round(num(d.y, 0, 200000)), d.f < 0 ? -1 : 1, d.a ? 1 : 0, d.w ? 1 : 0, itemId(d.wp), itemId(d.ar), d.t === 'admin' && uid !== ADMIN_ID ? '' : itemId(d.t), // 칭호 (관리자 칭호는 관리자만)
-        Math.round(num(d.hp, 0, 100)), // 체력 %
-        VEH_OK.has(d.v) ? d.v : '', socket.data.ride ? 1 : 0, // 탈것 · 다른 사람 뒤에 탔는지
-        Math.round(num(d.hd, -7, 7) * 100) / 100, // 픽시 진행 방향 (도는 모습)
-        Array.isArray(d.sp) ? d.sp.slice(0, 5).map((a) => Array.isArray(a) ? [Math.round(num(a[0], 0, 9)), Math.round(num(a[1], 0, 200000)), Math.round(num(a[2], 0, 200000))] : [0, 0, 0]) : [], // 정령술사의 정령
-        Math.round(num(d.wl, 0, 20)), // 무기 강화 단계 (5강마다 무기가 커진다)
-        socket.data.pk, // PvP 켬
-        Array.isArray(d.pt) && d.pt[0] ? [word(d.pt[0]), Math.round(num(d.pt[1], 0, 20)), d.pt[2] ? 1 : 0, Math.round(num(d.pt[3], 0, 200000)), Math.round(num(d.pt[4], 0, 200000))] : 0, // 보스 펫 [종류, 레벨, 탔는지, x, y]
-        d.bg ? 1 : 0, // 우유를 마셔서 커졌는지
-        GUILD.by.get(uid) || '', // 길드 이름
-        Math.round(num(d.rl, 0, 1000)), // 구르기 횟수 (바뀌면 다른 사람 화면에서 한 바퀴 구른다)
-        map, // 이 사람이 있는 맵 (맵을 옮기는 순간 늦게 도착한 다른 맵 사람이 겹쳐 보이지 않게)
-        d.g === 'f' ? 'f' : 'm', // 성별 (머리 모양)
+        Math.round(num(d.x, 0, 200000)), Math.round(num(d.y, 0, 200000)), d.f < 0 ? -1 : 1, d.a ? 1 : 0, d.w ? 1 : 0, itemId(d.wp), itemId(d.ar), d.t === 'admin' && uid !== ADMIN_ID ? '' : itemId(d.t),
+        Math.round(num(d.hp, 0, 100)),
+        VEH_OK.has(d.v) ? d.v : '', socket.data.ride ? 1 : 0,
+        Math.round(num(d.hd, -7, 7) * 100) / 100,
+        Array.isArray(d.sp) ? d.sp.slice(0, 5).map((a) => Array.isArray(a) ? [Math.round(num(a[0], 0, 9)), Math.round(num(a[1], 0, 200000)), Math.round(num(a[2], 0, 200000))] : [0, 0, 0]) : [],
+        Math.round(num(d.wl, 0, 20)),
+        socket.data.pk,
+        Array.isArray(d.pt) && d.pt[0] ? [word(d.pt[0]), Math.round(num(d.pt[1], 0, 20)), d.pt[2] ? 1 : 0, Math.round(num(d.pt[3], 0, 200000)), Math.round(num(d.pt[4], 0, 200000))] : 0,
+        d.bg ? 1 : 0,
+        GUILD.by.get(uid) || '',
+        Math.round(num(d.rl, 0, 1000)),
+        map,
+        d.g === 'f' ? 'f' : 'm',
       ];
       { const dead = Math.round(num(d.hp, 0, 100)) === 0; if (dead !== !!socket.data.dead) { socket.data.dead = dead; pickHost(room); } }
-      // 운전자가 탈것에서 내리거나 좌석이 줄면 뒤에 탄 사람을 내리게 한다
       { const seats = SEATS[socket.data.p[15]] || 0; let n = 0; for (const q of byUid.values()) if (q.data.ride === uid) { if (++n > seats) { q.data.ride = null; q.emit('ride:off', { why: seats ? '자리가 없어요' : '운전자가 내렸어요' }); } } }
     });
-    socket.on('gone', (d) => { // 타락천사(9단계 악마) 무기 환불 기록 → 관리자 알림
+    socket.on('gone', (d) => {
       if (!ALERT.add || socket.data.goneSent) return; socket.data.goneSent = 1;
       const msg = String((d && d.m) || '').slice(0, 300); if (!msg) return;
       ALERT.add([{ u: uid, n: socket.data.nick || '?', k: 'gone', msg: '📦 타락천사 무기 환불: ' + msg, t: Date.now() }]).catch(() => {});
     });
-    socket.on('cerr', (d) => { // 게임 화면에서 난 오류를 관리자 알림에 남긴다 (버그 찾기용)
+    socket.on('cerr', (d) => {
       const k = 'cerr:' + uid, l = CERR_LAST.get(k) || 0; if (Date.now() - l < 60e3) return; CERR_LAST.set(k, Date.now());
       const msg = String((d && d.m) || '').slice(0, 300); if (!msg || !ALERT.add) return; ALERT.add([{ u: uid, n: socket.data.nick || '?', k: 'err', msg: '🐞 ' + msg + ' (v' + socket.data.v + ')', t: Date.now() }]).catch(() => {});
     });
-    // 손님 화면에 몇 초째 몬스터 소식이 없다: 방장이 멈췄으면 신고한 사람이 방장을 맡고, 방장 정보를 놓쳤으면 다시 알려 준다 (피가 안 줄고 안 보이는 보스 문제)
     let hdT = 0;
     socket.on('hostdead', (o) => {
       const m = socket.data.room, now = Date.now(); if (!m || now - hdT < 4000 || socket.data.idle) return; hdT = now;
-      // 소식은 오는데 보스가 굳었다 (때려도 안 닳음): 신고한 사람이 이어받는다. 방마다 10초에 한 번만
       if (o && o.s && !socket.data.dead && hosts.get(m) !== uid && now - (stuckAt.get(m) || 0) > 10000) { if (stuckAt.size > 500) stuckAt.clear(); stuckAt.set(m, now); pickHost(m, uid); return; }
       if (hosts.get(m) === uid) { socket.emit('host', { m: baseOf(m), h: 1, bd: bd(m) }); return; }
       if (!hostOk(m) || now - (esAt.get(m) || 0) > 4000) { pickHost(m, uid); return; }
       socket.emit('host', { m: baseOf(m), h: 0 });
     });
-    socket.on('idle', (v) => { socket.data.idle = !!v; if (socket.data.room) pickHost(socket.data.room); }); // 다른 창을 보는 중
-    // 실시간 음성: 같은 맵에서 음성을 켠 사람끼리 연결 신호를 중계한다
+    socket.on('idle', (v) => { socket.data.idle = !!v; if (socket.data.room) pickHost(socket.data.room); });
     socket.on('vc', (d) => {
       const m = socket.data.room; if (!m || !d || typeof d !== 'object' || Array.isArray(d)) return;
       try { if (JSON.stringify(d).length > 12000) return; } catch (e) { return; }
@@ -1267,7 +1178,6 @@ function attach(io, { auth, accounts, store }) {
       if (d.to) { const t = byUid.get(String(d.to)); if (t && t.data.room === m) t.emit('vc', d); }
       else socket.to('m:' + m).emit('vc', d);
     });
-    // 파티
     socket.on('pt:inv', (d) => {
       const t = byUid.get(String((d && d.to) || ''));
       if (!t || t === socket || t.data.ch !== socket.data.ch) return socket.emit('tr:msg', '상대가 같은 서버에 없어요');
@@ -1289,7 +1199,6 @@ function attach(io, { auth, accounts, store }) {
       const T = parties.get(id); if (T.m.length >= 4) return socket.emit('tr:msg', '파티가 가득 찼어요');
       T.m.push(uid); ptSend(id);
     });
-    // 파티 참가 요청: 상대 파티의 파티장(파티가 없으면 상대 본인)에게 묻는다
     socket.on('pt:req', (d) => {
       const t = byUid.get(String((d && d.to) || ''));
       if (!t || t === socket || t.data.ch !== socket.data.ch) return socket.emit('tr:msg', '상대가 같은 서버에 없어요');
@@ -1315,7 +1224,6 @@ function attach(io, { auth, accounts, store }) {
       T.m.push(A.from); ptSend(id);
     });
     socket.on('pt:leave', () => ptLeave(uid));
-    // ===== 주간 레이드: 파티장이 신청 → 3명 모두 같은 곳에 있는지 확인 → 각자 강함을 받아 보스 세기를 정한다 =====
     socket.on('raid:ask', (q0) => {
       const pid = partyOf(uid), T = pid && parties.get(pid);
       if (!T) return socket.emit('tr:msg', '3명 파티를 먼저 만들어 주세요');
@@ -1323,7 +1231,7 @@ function attach(io, { auth, accounts, store }) {
       if (T.m.length !== 3) return socket.emit('tr:msg', '레이드는 꼭 3명이서만 들어갈 수 있어요 (지금 ' + T.m.length + '명)');
       const ss = T.m.map((u) => byUid.get(u));
       if (ss.some((q) => !q || q.data.room !== socket.data.room)) return socket.emit('tr:msg', '파티원 3명이 모두 같은 곳(제단지기 근처)에 있어야 해요');
-      const R = { pid, got: new Map(), done: false, tg: Math.floor((Date.now() + 9 * 3600e3 + 3 * 86400e3) / (7 * 86400e3)) % 2 === 1 }; // 주마다 심연의 군주 ↔ 백호 (클라이언트와 같은 계산)
+      const R = { pid, got: new Map(), done: false, tg: Math.floor((Date.now() + 9 * 3600e3 + 3 * 86400e3) / (7 * 86400e3)) % 2 === 1 };
       raidPend.set(pid, R);
       ss.forEach((q) => q.emit('raid:pw?'));
       setTimeout(() => { if (raidPend.get(pid) === R && !R.done) { raidPend.delete(pid); for (const q of ss) if (q) q.emit('tr:msg', '레이드 준비가 끝나지 않았어요. 다시 시도해 주세요'); } }, 6000);
@@ -1337,12 +1245,10 @@ function attach(io, { auth, accounts, store }) {
       const ss = T.m.map((u) => byUid.get(u)).filter(Boolean);
       const list = [...R.got.values()];
       const sumDps = list.reduce((a, c) => a + c.dps, 0), avgHp = list.reduce((a, c) => a + c.hp, 0) / list.length, avgDef = list.reduce((a, c) => a + c.def, 0) / list.length, pw = list.reduce((a, c) => a + c.p, 0);
-      // 보통은 못 이기게: 4분(광폭화 전) 동안 예상 피해의 1.3배 체력, 한 대에 체력의 35%쯤 깎는 공격력
-      const k = 'raid' + (R.tg ? 'z' : 'a') + Math.random().toString(36).slice(2, 7).replace(/[^a-z0-9]/g, 'x').padEnd(5, '0'); // raidz… = 백호, raida… = 심연의 군주
-      const go = { k, p: Math.round(pw), hp: Math.round(sumDps * 240 * 1.3 * 0.25), atk: Math.round((avgHp * 0.35 + avgDef * 0.6) * 0.5), /* 체력 75%↓ · 공격력 50%↓ */ def: Math.round(60 + pw / 400) };
+      const k = 'raid' + (R.tg ? 'z' : 'a') + Math.random().toString(36).slice(2, 7).replace(/[^a-z0-9]/g, 'x').padEnd(5, '0');
+      const go = { k, p: Math.round(pw), hp: Math.round(sumDps * 240 * 1.3 * 0.25), atk: Math.round((avgHp * 0.35 + avgDef * 0.6) * 0.5),   def: Math.round(60 + pw / 400) };
       for (const q of ss) q.emit('raid:go', go);
     });
-    // 거래
     const offerOk = (sv, o) => {
       if (!sv || typeof sv !== 'object') return false;
       const N = (v) => Math.max(0, Math.floor(+v || 0));
@@ -1351,7 +1257,6 @@ function attach(io, { auth, accounts, store }) {
       for (const r of Array.isArray(o.it) ? o.it : []) { if (!Array.isArray(r)) return false; const have = bag.filter((e) => e && e.id === r[0] && N(e.plus) === N(r[1])).length; if (N(r[2]) > have) return false; }
       for (const [k, v] of Object.entries(o.m || {})) if (N(v) > N(sv.mats && sv.mats[k])) return false;
       for (const [k, v] of Object.entries(o.c || {})) if (N(v) > N(sv.pots && sv.pots[k])) return false;
-      // 보스알: 아직 사용하지 않은 알만 (lv<1, 사용 표시 없음, 먹이 0)
       const pets = sv.pets && typeof sv.pets === 'object' ? sv.pets : {};
       for (const [t, v] of Object.entries(o.pe || {})) { const free = Object.entries(pets).filter(([k, p]) => String(k).split('#')[0] === t && p && N(p.lv) < 1 && !p.u && !(+p.xp > 0)).length; if (N(v) > free) return false; }
       return true;
@@ -1362,9 +1267,7 @@ function attach(io, { auth, accounts, store }) {
     socket.on('tr:req', (d) => {
       const t = byUid.get(String((d && d.to) || ''));
       if (!t || t === socket || t.data.room !== socket.data.room) return socket.emit('tr:msg', '상대가 근처에 없어요');
-      // 대답 없이 30초 넘게 남아 있는 신청은 지운다 (남아 있으면 '이미 거래 중'으로 막힌다)
       for (const [id0, T] of [...trades]) if (!T.ok && Date.now() - T.t > 30000) { trades.delete(id0); const q = byUid.get(T.a); if (q) q.emit('tr:end', { id: id0, msg: '' }); }
-      // 새로 신청하면 내 예전 거래는 끝낸다. 상대의 거래가 3분 넘게 멈춰 있거나 그 거래 상대가 접속해 있지 않으면 그것도 끝낸다
       for (const [id0, T] of [...trades]) {
         const mine = T.a === uid || T.b === uid, theirs = T.a === t.data.uid || T.b === t.data.uid; if (!mine && !theirs) continue;
         const gone = !byUid.get(T.a) || !byUid.get(T.b), stale = Date.now() - (T.t || 0) > 180000;
@@ -1380,7 +1283,6 @@ function attach(io, { auth, accounts, store }) {
       t.emit('tr:ask', { id, from: uid, op: (socket.data.p && socket.data.p[1]) || socket.data.nick });
       socket.emit('tr:msg', '거래를 신청했어요. 상대의 대답을 기다리는 중…');
     });
-    // 보석: 경찰에게 보석금(남은 빚의 1.5배)을 내면 강제노동 중인 사람을 풀어 준다 (접속 안 한 사람도)
     const bailWho = () => (socket.data.p && socket.data.p[1]) || socket.data.nick || '누군가';
     socket.on('bail:list', async () => {
       const L = [], add = (u, n, dbt, off) => L.push({ u, n, d: dbt, b: Math.ceil(dbt * 1.5), off });
@@ -1407,7 +1309,6 @@ function attach(io, { auth, accounts, store }) {
         q.emit('bail:free', { by: bailWho() });
         return socket.emit('bail:ok', {});
       }
-      // 접속 안 한 사람: 저장된 빚을 지우고, 다음 접속 때 안내가 뜨도록 지급함에 넣는다
       let err = '';
       try {
         const sd = docId(to), gd = grantDoc(to);
@@ -1446,7 +1347,6 @@ function attach(io, { auth, accounts, store }) {
       if (T.lk.size === 2 && !T.timer) {
         T.timer = setTimeout(async () => {
           if (trades.get(id) !== T || T.lk.size < 2) return;
-          // 서버 확인: 올린 골드·물건이 마지막 저장에 정말 있는지 본다
           let bad = '';
           try { for (const u of [T.a, T.b]) { const d = await store.get(docId(u)); if (!offerOk(d && d.save, T.off[u] || {})) { bad = u; break; } } } catch (e) { bad = ''; }
           if (trades.get(id) !== T || T.lk.size < 2) return;
@@ -1462,37 +1362,34 @@ function attach(io, { auth, accounts, store }) {
     const amHost = () => !!socket.data.room && hosts.get(socket.data.room) === uid;
     let evN = 0, evT = 0;
     const flood = () => { const now = Date.now(); if (now - evT > 1000) { evT = now; evN = 0; } return ++evN > 600; };
-    // 방장 → 같은 맵 사람들: 몬스터 상태
     let esNo = 0;
     socket.on('es', (l) => {
-      if (!amHost()) { const now = Date.now(); if (socket.data.room && now - esNo > 3000) { esNo = now; socket.emit('host', { m: baseOf(socket.data.room), h: 0 }); } return; } // 방장이 아닌데 방장인 줄 알고 있으면 알려 준다
+      if (!amHost()) { const now = Date.now(); if (socket.data.room && now - esNo > 3000) { esNo = now; socket.emit('host', { m: baseOf(socket.data.room), h: 0 }); } return; }
       if (!l || flood()) return;
       esAt.set(socket.data.room, Date.now());
       if (Array.isArray(l)) { if (l.length > 150) return; }
-      else if (typeof l === 'object') { const d = Array.isArray(l.d) ? l.d.slice(0, 150) : [], g = Array.isArray(l.g) ? l.g.slice(0, 150).map((x) => String(x).slice(0, 20)) : []; l = { d, g }; } // 바뀐 몬스터만 (전송량 절약)
+      else if (typeof l === 'object') { const d = Array.isArray(l.d) ? l.d.slice(0, 150) : [], g = Array.isArray(l.g) ? l.g.slice(0, 150).map((x) => String(x).slice(0, 20)) : []; l = { d, g }; }
       else return;
       snapIn(socket.data.room, l);
       socket.to('m:' + socket.data.room).volatile.emit('es', l);
     });
-    // 전투 이벤트 중계
     socket.on('ev', (d) => {
       const m = socket.data.room;
       if (!m || !d || typeof d !== 'object' || Array.isArray(d) || flood()) return;
       try { if (JSON.stringify(d).length > (d.k === 'sk' ? 7000 : 2500)) return; } catch (e) { return; }
       if (d.k === 'hit') { if (amHost()) return; const h = byUid.get(hosts.get(m)); if (h && h.data.room === m) { d.from = uid; h.emit('ev', d); } }
       else if (d.k === 'kill' || d.k === 'ep') { if (amHost()) { if (d.k === 'kill') { const M = esSnap.get(m); if (M) M.delete(String(d.id)); if (d.bs) bossDead.set(m, Date.now()); } socket.to('m:' + m).emit('ev', d); } }
-      else if (d.k === 'pvh') { const t = byUid.get(String(d.to)); if (!String(socket.data.map || '').startsWith('arena') && !(socket.data.pk && t && t.data.pk)) return; if (t && t.data.room === m) { d.from = uid; t.emit('ev', d); } } // 결투: 상대에게 피해
-      else if (d.k === 'pvend') { if (String(socket.data.map || '').startsWith('arena')) socket.to('m:' + m).emit('ev', { k: 'pvend', from: uid }); } // 결투: 내가 졌다
-      else if (d.k === 'sk') { d.from = uid; socket.to('m:' + m).volatile.emit('ev', d); } // 다른 사람에게 내 스킬 연출 보여주기
-      else if (d.k === 'bf') { if (amHost()) socket.to('m:' + m).emit('ev', d); } // 보스 예고 표시·피하기 버튼을 같은 맵 사람들에게
-      else if (d.k === 'pg') { if (pigOn() && socket.data.map === 'village') socket.to('m:' + m).volatile.emit('ev', { k: 'pg' }); } // 황금 돼지를 때림 → 다른 사람 화면에서도 흔들리게
+      else if (d.k === 'pvh') { const t = byUid.get(String(d.to)); if (!String(socket.data.map || '').startsWith('arena') && !(socket.data.pk && t && t.data.pk)) return; if (t && t.data.room === m) { d.from = uid; t.emit('ev', d); } }
+      else if (d.k === 'pvend') { if (String(socket.data.map || '').startsWith('arena')) socket.to('m:' + m).emit('ev', { k: 'pvend', from: uid }); }
+      else if (d.k === 'sk') { d.from = uid; socket.to('m:' + m).volatile.emit('ev', d); }
+      else if (d.k === 'bf') { if (amHost()) socket.to('m:' + m).emit('ev', d); }
+      else if (d.k === 'pg') { if (pigOn() && socket.data.map === 'village') socket.to('m:' + m).volatile.emit('ev', { k: 'pg' }); }
       else if (d.k === 'gr') { socket.to('m:' + m).volatile.emit('ev', d); }
-      else if (d.k === 'skd') { socket.to('m:' + m).emit('ev', { k: 'skd', on: d.on ? 1 : 0, a: Math.max(-7, Math.min(7, +d.a || 0)), from: uid }); } // 픽시 스키딩 (자국·소리) // 마을 할머니 추격 장면 공유
-      else if (d.k === 'bd') { if (uid === ADMIN_ID) return; socket.to('m:' + m).emit('ev', { k: 'bd', id: d.id, v: +d.v || 0, from: uid }); } // 보스 기여도(내가 넣은 피해) 공유 (관리자는 빼기)
+      else if (d.k === 'skd') { socket.to('m:' + m).emit('ev', { k: 'skd', on: d.on ? 1 : 0, a: Math.max(-7, Math.min(7, +d.a || 0)), from: uid }); }
+      else if (d.k === 'bd') { if (uid === ADMIN_ID) return; socket.to('m:' + m).emit('ev', { k: 'bd', id: d.id, v: +d.v || 0, from: uid }); }
       else if (d.k === 'dmg') { if (!amHost()) return; const t = byUid.get(String(d.to)); if (t && t.data.room === m) t.emit('ev', d); }
-      else if (d.k === 'pois') { if (!amHost()) return; const t = byUid.get(String(d.to)); if (t && t.data.room === m) t.emit('ev', d); } // 전갈 독 전달
+      else if (d.k === 'pois') { if (!amHost()) return; const t = byUid.get(String(d.to)); if (t && t.data.room === m) t.emit('ev', d); }
     });
-    // 결투 신청
     socket.on('duel:req', () => {
       if (socket.data.map !== 'village') return;
       const now = Date.now();
@@ -1506,7 +1403,6 @@ function attach(io, { auth, accounts, store }) {
       byUid.get(other.uid).emit('duel:ask', { id, op: nameOf(uid) });
       socket.emit('duel:ask', { id, op: nameOf(other.uid) });
     });
-    // 1:다수 결투: 한 명이 '혼자'로 열면 15초 동안 '여럿' 쪽 참가자를 받는다 (최대 4명)
     socket.on('duel:solo', () => {
       if (socket.data.map !== 'village') return;
       const now = Date.now(); lobbies = lobbies.filter((L) => !L.done);
@@ -1534,7 +1430,6 @@ function attach(io, { auth, accounts, store }) {
       socket.emit('duel:lobby', { role: 'team', n: L.team.length, left: Math.max(0, Math.ceil((15000 - (Date.now() - L.t)) / 1000)) });
       const s0 = byUid.get(L.solo); if (s0) s0.emit('tr:msg', '⚔ ' + nm + ' 님이 여럿 쪽에 참가했어요 (' + L.team.length + '명)');
     });
-    // 마을 결투장: 양쪽 발판에 한 명씩 서면 3초 뒤 결투장으로
     socket.on('duel:pad', (d) => {
       const ch = socket.data.ch, side = d && (d.s === 0 || d.s === 1) ? d.s : -1;
       let P0 = pads.get(ch); if (!P0) { P0 = { 0: null, 1: null, tm: null }; pads.set(ch, P0); }
@@ -1567,15 +1462,12 @@ function attach(io, { auth, accounts, store }) {
       const key = 'arena' + Array.from({ length: 5 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('');
       both.forEach((q, i) => q && q.emit('duel:go', { arena: key, side: i }));
     });
-    // 지도: 접속한 모든 사람의 위치 (1초에 한 번까지)
     socket.on('who', (cb) => {
       const now = Date.now(); if (typeof cb !== 'function' || now - (socket.data.wt || 0) < 700) return; socket.data.wt = now;
       const list = [];
       for (const s of byUid.values()) { const q = s.data.p; if (q && s.data.map && s.data.ch === socket.data.ch && list.length < 80) { const pid = partyOf(s.data.uid); list.push([q[0], q[1], q[5], s.data.map, q[6], q[7], pid ? parties.get(pid).m.length : 0]); } }
       cb(list);
     });
-    // 채팅: 같은 맵 사람들 머리 위에 뜬다 (0.8초에 한 번)
-    // 관리자 공지: 접속한 모든 사람 화면 위에 5초 동안 크게 띄운다
     socket.emit('signs', signs);
     socket.on('sign:set', async (d) => {
       if (!isAdm(uid) || !d || !SIGN_MAPS.includes(d.m)) return;
@@ -1583,7 +1475,6 @@ function attach(io, { auth, accounts, store }) {
       signs = { ...signs, [d.m]: { ...(signs[d.m] || {}), t, by: (socket.data.p && socket.data.p[1]) || '관리자', at: Date.now() } };
       await signSave();
     });
-    // 표지판 댓글: 한 사람당 표지판마다 1개 (다시 쓰면 수정), 본인 삭제 가능, 관리자는 아무 댓글이나 삭제
     socket.on('sign:cmt', async (d) => {
       if (!d || !SIGN_MAPS.includes(d.m) || flood()) return;
       const now = Date.now(); if (now - (socket.data.cmtT || 0) < 3000) return socket.emit('tr:msg', '잠시 후 다시 써 주세요'); socket.data.cmtT = now;
@@ -1600,7 +1491,6 @@ function attach(io, { auth, accounts, store }) {
       const S = signs[d.m]; if (!S || !S.c || !S.c[who]) return;
       const c = { ...S.c }; delete c[who]; signs = { ...signs, [d.m]: { ...S, c } }; await signSave();
     });
-    // 관리자의 달콩빔: 맞은 사람 화면에 달콩이 사진 (관리자만, 같은 맵, 1초에 한 번)
     if (socket.data.dkOk && uid !== ADMIN_ID) socket.emit('dkleft', dkLeft(uid));
     socket.on('dk', (d) => {
       if (!d || !(uid === ADMIN_ID || socket.data.dkOk)) return; const t = byUid.get(String(d.to || '')); if (!t || t.data.room !== socket.data.room) return;
@@ -1608,7 +1498,6 @@ function attach(io, { auth, accounts, store }) {
       if (uid !== ADMIN_ID) { const left = dkLeft(uid); if (left <= 0) return socket.emit('dkleft', 0); const c = dkCount.get(uid); c.n++; socket.emit('dkleft', dkLeft(uid)); }
       t.data.dkT = now; t.emit('dk');
     });
-    // 탈것 뒤에 타기 (오토바이 1명, 봉구차·람보르기니 2명)
     socket.on('ride', (d) => {
       const dr = byUid.get(String((d && d.to) || '')); if (!dr || dr === socket || socket.data.ride) return;
       const me = socket.data.p, p = dr.data.p; if (!me || !p || dr.data.room !== socket.data.room) return;
@@ -1621,7 +1510,6 @@ function attach(io, { auth, accounts, store }) {
       dr.emit('tr:msg', ((me && me[1]) || '누군가') + ' 님이 뒤에 탔어요!');
     });
     socket.on('ride:off', () => { if (socket.data.ride) { const dr = byUid.get(socket.data.ride); socket.data.ride = null; if (dr) dr.emit('tr:msg', ((socket.data.p && socket.data.p[1]) || '누군가') + ' 님이 내렸어요'); } });
-    // 경찰봉: 맞은 사람을 파출소 감옥에 30초 가둔다 (관리자 · 이태희 계정만)
     socket.on('jail', (d) => {
       if (!(isAdm(uid) || socket.data.nick === '이태희') || !d) return;
       const t = byUid.get(String(d.to || '')); if (!t || t === socket || t.data.room !== socket.data.room) return;
@@ -1631,12 +1519,12 @@ function attach(io, { auth, accounts, store }) {
     });
     { const E = evtOf(socket.data.ch); if (E.on) socket.emit('evt', { on: 1, stage: E.stage }); }
     if (pigOn()) socket.emit('pig', pigInfo());
-    socket.on('evt:pig', (d) => { if (!isAdm(uid)) return; const s = Math.round(+(d && d.s) || 0); if (s > 0) pigStart(Math.max(10, Math.min(600, s))); else pigStop(); }); // 황금 돼지: 관리자만 열고 닫는다
-    socket.on('evt:dmg', (v) => { // 이벤트 슬라임에게 준 피해 (기여도)
+    socket.on('evt:pig', (d) => { if (!isAdm(uid)) return; const s = Math.round(+(d && d.s) || 0); if (s > 0) pigStart(Math.max(10, Math.min(600, s))); else pigStop(); });
+    socket.on('evt:dmg', (v) => {
       const E = evtOf(socket.data.ch); if (!E.on || socket.data.map !== 'village') return; const now = Date.now(); if (now - (socket.data.evdT || 0) < 700) return; socket.data.evdT = now;
       const n = Math.max(0, Math.min(2e7, Number(v) || 0)); if (!n) return; E.contrib.set(uid, (E.contrib.get(uid) || 0) + n); E.names.set(uid, (socket.data.p && socket.data.p[1]) || socket.data.nick || '?');
     });
-    socket.on('evt:clear', (d) => { // 방장이 '이번 단계 슬라임을 다 잡았다'고 알린다
+    socket.on('evt:clear', (d) => {
       const E = evtOf(socket.data.ch), ch = socket.data.ch;
       if (!E.on || socket.data.map !== 'village' || !d || +d.stage !== E.stage || Date.now() - E.stageT < 4000) return;
       E.stage++; E.stageT = Date.now(); if (E.stage > 6) return evtEnd(ch, true);
@@ -1645,29 +1533,28 @@ function attach(io, { auth, accounts, store }) {
     socket.on('rock:sync', () => { const now = Date.now(), pre = socket.data.ch + ':'; const l = []; for (const [k, t] of ROCKS) { if (t <= now) ROCKS.delete(k); else if (k.startsWith(pre)) l.push([+k.slice(pre.length), t - now]); } socket.emit('rocks', l); });
     socket.on('rock:hit', (d) => {
       if (socket.data.map !== 'shaft1' || !d) return; const i = Math.floor(+d.i); if (!(i >= 0 && i < 3000)) return;
-      const now = Date.now(); const rk = socket.data.ch + ':' + i; // 돌은 같은 채널끼리 공유
-      if (now - (socket.data.rockT || 0) < (uid === ADMIN_ID ? 85 : 850)) { /* 관리자 곡괭이 10배 */ socket.emit('rock:no', { i, ms: Math.max(0, (ROCKS.get(rk) || 0) - now) }); return; }
+      const now = Date.now(); const rk = socket.data.ch + ':' + i;
+      if (now - (socket.data.rockT || 0) < (uid === ADMIN_ID ? 85 : 850)) {   socket.emit('rock:no', { i, ms: Math.max(0, (ROCKS.get(rk) || 0) - now) }); return; }
       if ((ROCKS.get(rk) || 0) > now) { socket.emit('rock:no', { i, ms: ROCKS.get(rk) - now }); return; }
       socket.data.rockT = now; ROCKS.set(rk, now + ROCK_MS); if (ROCKS.size > 4000) for (const [k, t] of ROCKS) if (t <= now) ROCKS.delete(k);
       socket.emit('rock:ok', { i, o: rollOre(), ms: ROCK_MS });
       socket.to('m:' + socket.data.room).emit('rock', { i, ms: ROCK_MS, by: uid });
     });
-    socket.on('admin:spawn', (d) => { // 관리자: /드래곤 — 지금 있는 맵의 방장에게 드래곤을 소환하게 한다
+    socket.on('admin:spawn', (d) => {
       const NM = { lich: '리치 모르간', leviathan: '레비아탄', dragon: '화염 드래곤', anubis: '아누비스', yeti: '예티', spider: '거대 거미 아라크네', raidboss: '심연의 군주', tiger: '백호', titan: '태고의 골렘', fangel: '타락한 수호자', cerb: '케르베로스', fallen: '타락천사', orbis: '오르비스', neva: '서리 여제 네바', iris: '프리즘의 여왕 이리스', nbclock: '태엽 거인', nbmush: '버섯 대왕', nbship: '유령선', nbturt: '용암 거북', nbfox: '구미호' };
       if (!isAdm(uid) || !d || typeof d.t !== 'string' || (d.t !== 'clear' && !Object.prototype.hasOwnProperty.call(NM, d.t))) return; const m = socket.data.room; if (!m) return;
-      if (!socket.data.idle) pickHost(m, uid); // 관리자가 소환하면 관리자가 방장이 되어 그 몬스터를 직접 맡는다
+      if (!socket.data.idle) pickHost(m, uid);
       const h = byUid.get(hosts.get(m)); const tgt = h && h.data.room === m ? h : socket;
       setTimeout(() => tgt.emit('admin:spawn', { t: d.t, m: baseOf(m), x: Math.round(num(d.x, 0, 200000)), y: Math.round(num(d.y, 0, 200000)) }), 400);
       ns.to('m:' + m).emit('tr:msg', d.t === 'clear' ? '관리자가 소환한 보스를 돌려보냈어요' : '관리자가 보스 「' + NM[d.t] + '」 소환!');
     });
-    socket.on('evt:admin', (d) => { if (!isAdm(uid)) return; const ch = socket.data.ch; if (d === 'start' && !evtOf(ch).on) evtStart(ch); if (d === 'stop') evtEnd(ch, false); }); // 관리자 테스트용
+    socket.on('evt:admin', (d) => { if (!isAdm(uid)) return; const ch = socket.data.ch; if (d === 'start' && !evtOf(ch).on) evtStart(ch); if (d === 'stop') evtEnd(ch, false); });
     socket.on('ann', (t) => {
       if (!isAdm(uid)) return;
       const now = Date.now(); if (now - (socket.data.annT || 0) < 3000) return; socket.data.annT = now;
       const msg = String(t || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60); if (!msg) return;
       ns.emit('ann', { t: msg, by: (socket.data.p && socket.data.p[1]) || '관리자' });
     });
-    // 신고: 욕설·괴롭힘 등. 최근 채팅 몇 줄과 함께 저장 (관리자가 확인)
     socket.on('rep', async (d) => {
       if (!d || flood()) return; const now = Date.now(); if (now - (socket.data.repT || 0) < 10000) return socket.emit('tr:msg', '잠시 후 다시 신고해 주세요'); socket.data.repT = now;
       const to = String(d.to || '').slice(0, 60), t = byUid.get(to);
@@ -1677,8 +1564,6 @@ function attach(io, { auth, accounts, store }) {
       socket.emit('tr:msg', '🚩 신고가 접수됐어요. 관리자가 확인할게요');
       const adm = byUid.get(ADMIN_ID); if (adm) adm.emit('tr:msg', `🚩 신고: ${rec.byName} → ${rec.toName} (${why})`);
     });
-    // 관리자: 신고 목록 · 처리 · 채팅 금지 · 정지
-    // 관리자: 오늘 접속한 사람 수와 지금 플레이 중인 사람 목록
     socket.on('adm:who', () => {
       if (!isAdm(uid)) return;
       const day = kstDay(); if (TODAY.day !== day) { TODAY.day = day; TODAY.m.clear(); }
@@ -1721,14 +1606,13 @@ function attach(io, { auth, accounts, store }) {
   });
   let tick = 0; const psSig = new Map();
   const timer = setInterval(() => {
-    if (++tick % 20 === 0) { const c = chCount(); for (const s of byUid.values()) s.volatile.emit('n', c[s.data.ch] || 0); } // 2초마다 같은 서버 접속자 수
-    if (tick % 5 === 0) for (const T of parties.values()) { // 0.5초마다 파티원 위치·체력
+    if (++tick % 20 === 0) { const c = chCount(); for (const s of byUid.values()) s.volatile.emit('n', c[s.data.ch] || 0); }
+    if (tick % 5 === 0) for (const T of parties.values()) {
       const info = T.m.map((u) => { const q = byUid.get(u), p = q && q.data.p; return p ? [u, p[1], p[5], q.data.map, p[6], p[7], p[14], q.data.ch || 0] : [u, '?', 0, '', 0, 0, 0, 0]; });
       for (const u of T.m) { const q = byUid.get(u); if (q) q.volatile.emit('pt:st', info); }
     }
     const maps = new Map();
     for (const s of byUid.values()) { if (!s.data.p || !s.data.room) continue; let l = maps.get(s.data.room); if (!l) maps.set(s.data.room, l = []); l.push(s.data.p); }
-    // 전송량 줄이기: 1초마다 전체 목록, 그 사이엔 바뀐 사람만 ('pd')
     const full = tick % 10 === 0;
     for (const [m, list] of maps) {
       const L = list.slice(0, 40);
