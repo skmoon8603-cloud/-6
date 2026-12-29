@@ -3,7 +3,8 @@
 const PAGES = (process.env.RPG_PAGES || 'https://skmoon8603-cloud.github.io/dobak-rpg/').replace(/\/*$/, '/');
 const ORIGINS = (process.env.RPG_ORIGINS || 'https://skmoon8603-cloud.github.io').split(',').map((s) => s.trim()).filter(Boolean);
 const MAX_SAVE = 600000; 
-const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon8603-cloud';
+const u_skmoon = 'u-skmoon8603-cloud';
+const ADMIN_ID = process.env.ADMIN_ID || u_skmoon;
 const SUB = { nick: 'genius', until: Date.parse('2026-12-28T23:16:00+09:00'), doc: '__rpgadm2b', id: '', p: null };
 const isAdm = (uid) => uid === ADMIN_ID || (!!SUB.id && uid === SUB.id);
 function subLoad(store, note) {
