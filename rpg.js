@@ -113,6 +113,17 @@ const KEY_GOT = new Set(), KEY_WAIT = new Set(), OJW = new Set();
 GRANTS.push({ id: 'hkey-set3-1222', uidSet: KEY_GOT, setMats: { hkey: 3 } });
 GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } }); // 사과 문구는 게임 화면이 이 id 를 보고 띄운다
 GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } }); // 「빛갚으리오주원」 9단계 무기 +11 환불 (제작 재료 + 강화비, 실패 포함)
+// 거래·경매 금지 물건. bdLeft: 저장을 보고 '관리자가 준 것'을 뺀 나머지 개수 (기록이 없으면 제한 없음)
+const NOTR_M = new Set(['ytalis', 'skykey', 'hkey', 'conch', 'dhorn']), NOTR_I = new Set(['catsword', 'dalkong', 'baton']);
+const bdLeft = (sv, t, k) => {
+  const B = sv && sv.bd; if (!B || typeof B !== 'object') return Infinity;
+  const N = (v) => Math.max(0, Math.floor(+v || 0)), C = sv.chest && typeof sv.chest === 'object' ? sv.chest : {};
+  if (t === 'g') return N(B.g) ? N(sv.gold) + N(sv.bank && sv.bank.dep) - N(B.g) : Infinity;
+  const b = N(B[t] && B[t][k]); if (!b) return Infinity;
+  if (t === 'm') return N(sv.mats && sv.mats[k]) + N(C.m && C.m[k]) - b;
+  if (t === 'c') return N(sv.pots && sv.pots[k]) + N(C.p && C.p[k]) - b;
+  return [...(Array.isArray(sv.bag) ? sv.bag : []), ...(Array.isArray(C.g) ? C.g : []), ...Object.values(sv.eq || {})].filter((x) => x && x.id === k).length - b;
+};
 const grantDoc = (uid) => '__rpggrant:' + uid;
 // 카페 「몬스터」로 줄어든 최대 체력 되돌리기 (한 번): 접속할 때 그때까지 마신 캔 수를 빼고, 줄어든 값이 저장되면 끝. 이후에 마신 것은 다시 줄어든다
 const lowName = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
@@ -890,6 +901,8 @@ function http(app, { store, auth, accounts }) {
     const b = req.body || {}; const it = aucItem(b.it); const dur = Math.round(+b.dur || 0); const start = Math.round(num(b.start, 1, 1e10));
     if (!it || !AUC_DUR.includes(dur) || !(start >= 1)) return { status: 400, body: { error: 'bad' } };
     if (limited('al:' + uid, 15, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
+    if (it.k === 'm' && NOTR_M.has(it.id) || it.k === 'g' && NOTR_I.has(it.id)) return { status: 409, body: { error: 'ban' } };
+    if (uid !== ADMIN_ID) { const sd = await store.get(docId(uid)); if (it.n > bdLeft(sd && sd.save, it.k === 'g' ? 'i' : it.k === 'm' ? 'm' : 'c', it.id)) return { status: 409, body: { error: 'ban' } }; }
     let err = '', row = null;
     await store.txn([AUC], (m) => {
       const d = m[AUC] || { id: AUC, list: [], seq: 0 };
@@ -1364,6 +1377,21 @@ function attach(io, { auth, accounts, store }) {
       for (const q of ss) q.emit('raid:go', go);
     });
     // 거래
+    // 거래 금지: 퀘스트·열쇠 물건, 관리자가 준 것 (저장의 bd 에 적힌 개수만큼)
+    const offerBan = (sv, o, u) => {
+      const N = (v) => Math.max(0, Math.floor(+v || 0)), it = {};
+      for (const r of Array.isArray(o.it) ? o.it : []) if (Array.isArray(r)) it[r[0]] = (it[r[0]] || 0) + N(r[2]);
+      for (const k in o.m || {}) if (N(o.m[k]) && NOTR_M.has(k)) return true;
+      for (const k in it) if (it[k] && NOTR_I.has(k)) return true;
+      if (u === ADMIN_ID) return false;
+      if (N(o.g) && N(o.g) > bdLeft(sv, 'g')) return true;
+      for (const k in o.m || {}) if (N(o.m[k]) && N(o.m[k]) > bdLeft(sv, 'm', k)) return true;
+      for (const k in o.c || {}) if (N(o.c[k]) && N(o.c[k]) > bdLeft(sv, 'c', k)) return true;
+      for (const k in it) if (it[k] && it[k] > bdLeft(sv, 'i', k)) return true;
+      const pets = sv && sv.pets && typeof sv.pets === 'object' ? sv.pets : {};
+      for (const [t, v] of Object.entries(o.pe || {})) if (N(v)) { const L = Object.entries(pets).filter(([k, p]) => String(k).split('#')[0] === t && p && N(p.lv) < 1 && !p.u && !(+p.xp > 0)); if (L.some(([, p]) => p.bd) && N(v) > L.filter(([, p]) => !p.bd).length) return true; }
+      return false;
+    };
     const offerOk = (sv, o) => {
       if (!sv || typeof sv !== 'object') return false;
       const N = (v) => Math.max(0, Math.floor(+v || 0));
@@ -1468,11 +1496,12 @@ function attach(io, { auth, accounts, store }) {
         T.timer = setTimeout(async () => {
           if (trades.get(id) !== T || T.lk.size < 2) return;
           // 서버 확인: 올린 골드·물건이 마지막 저장에 정말 있는지 본다
-          let bad = '';
-          try { for (const u of [T.a, T.b]) { const d = await store.get(docId(u)); if (!offerOk(d && d.save, T.off[u] || {})) { bad = u; break; } } } catch (e) { bad = ''; }
+          let bad = '', ban = '';
+          try { for (const u of [T.a, T.b]) { const d = await store.get(docId(u)); if (offerBan(d && d.save, T.off[u] || {}, u)) { ban = u; break; } if (!offerOk(d && d.save, T.off[u] || {})) { bad = u; break; } } } catch (e) { bad = ''; }
           if (trades.get(id) !== T || T.lk.size < 2) return;
+          if (ban) { const q = byUid.get(ban), m = '거래할 수 없는 물건이 있어요 (관리자가 준 것·퀘스트 물건)'; trades.delete(id); for (const u of [T.a, T.b]) { const w = byUid.get(u); if (w) w.emit('tr:end', { id, msg: m }); } if (q) q.emit('tr:msg', m); return; }
           if (bad) { const q = byUid.get(bad); const nm = (q && q.data.p && q.data.p[1]) || bad; tEnd(id, '거래를 멈췄어요: 상대가 올린 물건이 실제로 가진 것과 달라요'); if (q) q.emit('tr:msg', '올린 물건이 저장된 것과 달라요. 잠시 뒤 다시 시도해 주세요'); if (ALERT.add) ALERT.add([{ u: bad, n: nm, k: 'trade', msg: '🤝 가진 것보다 많이 올린 거래를 막음', t: Date.now() }]).catch(() => {}); return; }
-          trades.delete(id); for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:done', { id, give: T.off[u] || {}, get: T.off[u === T.a ? T.b : T.a] || {} }); }
+          trades.delete(id); for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:done', { id, give: T.off[u] || {}, get: T.off[u === T.a ? T.b : T.a] || {}, adm: isAdm(u === T.a ? T.b : T.a) ? 1 : 0 }); }
         }, 5000);
         for (const u of [T.a, T.b]) { const q = byUid.get(u); if (q) q.emit('tr:st', { id, lk: [...T.lk], at: Date.now() + 5000 }); }
         return;
