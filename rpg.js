@@ -9,7 +9,7 @@
 const PAGES = (process.env.RPG_PAGES || 'https://skmoon8603-cloud.github.io/dobak-rpg/').replace(/\/*$/, '/');
 const ORIGINS = (process.env.RPG_ORIGINS || 'https://skmoon8603-cloud.github.io').split(',').map((s) => s.trim()).filter(Boolean);
 const MAX_SAVE = 600000; // 예전 24000 은 가방이 큰 캐릭터의 저장을 조용히 거절해서 레벨이 되돌아갔다
-const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon'; // 관리자 계정 (RPG에서 관리자 보상을 받는다)
+const ADMIN_ID = process.env.ADMIN_ID || 'u-skmoon8603-cloud'; // 관리자 계정 (RPG에서 관리자 보상을 받는다)
 // 추가 관리자: 관리자 기능만 쓸 수 있다 (레벨·골드·아이템·저장 규칙은 보통 유저와 같다). 처음 켜질 때 한 번만 찾아서 계정 번호로 묶어 두므로, 나중에 같은 닉네임을 써도 관리자가 되지 않는다
 const SUB = { nick: 'genius', until: Date.parse('2026-12-28T23:16:00+09:00'), doc: '__rpgadm2b', id: '', p: null };
 const isAdm = (uid) => uid === ADMIN_ID || (!!SUB.id && uid === SUB.id);
