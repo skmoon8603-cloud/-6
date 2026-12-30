@@ -1261,8 +1261,8 @@ function attach(io, { auth, accounts, store }) {
     let hdT = 0;
     socket.on('hostdead', (o) => {
       const m = socket.data.room, now = Date.now(); if (!m || now - hdT < 4000 || socket.data.idle) return; hdT = now;
-      // 소식은 오는데 보스가 굳었다 (때려도 안 닳음): 신고한 사람이 이어받는다. 방마다 10초에 한 번만
-      if (o && o.s && !socket.data.dead && hosts.get(m) !== uid && now - (stuckAt.get(m) || 0) > 10000) { if (stuckAt.size > 500) stuckAt.clear(); stuckAt.set(m, now); pickHost(m, uid); return; }
+      // 소식은 오는데 보스가 굳었다 (때려도 안 닳음): 신고한 사람이 이어받는다. 방마다 5초에 한 번만
+      if (o && o.s && !socket.data.dead && hosts.get(m) !== uid && now - (stuckAt.get(m) || 0) > 5000) { if (stuckAt.size > 500) stuckAt.clear(); stuckAt.set(m, now); pickHost(m, uid); return; }
       if (hosts.get(m) === uid) { socket.emit('host', { m: baseOf(m), h: 1, bd: bd(m) }); return; }
       if (!hostOk(m) || now - (esAt.get(m) || 0) > 4000) { pickHost(m, uid); return; }
       socket.emit('host', { m: baseOf(m), h: 0 });
