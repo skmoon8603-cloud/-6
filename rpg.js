@@ -94,6 +94,15 @@ for (const [k, nick, name] of [['songdoha', '섹시한 송도하', '섹시한 �
   GRANTS.push({ id: 'title-restorer-' + k, nick, name, title: 'restorer', keep: true });
   GRANTS.push({ id: 'cons-restorer-1120-' + k, nick, name, cons: { xp2: 1, gold2: 1 } });
 }
+// 열쇠·부적을 안 가진 사람에게 1개씩 (2026-12-30 이전에 만든 계정, 한 번). 부적은 모두, 하늘의 열쇠·고동은 전에 얻었던 사람만
+const KEYB4 = Date.parse('2026-12-30T16:00:00+09:00');
+const lackKey = (g, s, created) => {
+  if (!s || created >= KEYB4) return false;
+  const k = g.lack, has = (o) => !!(o && +o[k] > 0);
+  if (has(s.mats) || has(s.chest && s.chest.m)) return false;
+  return k === 'ytalis' || (k === 'skykey' && !!(s.mq && s.mq.s === 'done')) || (k === 'conch' && !!(s.flags && s.flags.conch));
+};
+for (const k of ['ytalis', 'skykey', 'conch']) GRANTS.push({ id: 'key-' + k + '-1230', lack: k, mats: { [k]: 1 } });
 GRANTS.push({ id: 'cls-admin-spirit-1117', admin: true, setCls: 'spirit' }); // 관리자 직업 → 정령술사
 GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' }); // (다시) 예전 화면이 받기만 하고 적용을 못 해서 한 번 더
 GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 }); // 관리자 +2억 골드
@@ -229,7 +238,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
   }));
