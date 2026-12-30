@@ -114,6 +114,10 @@ GRANTS.push({ id: 'hkey-set3-1222', uidSet: KEY_GOT, setMats: { hkey: 3 } });
 GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } }); // 사과 문구는 게임 화면이 이 id 를 보고 띄운다
 GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } }); // 「빛갚으리오주원」 9단계 무기 +11 환불 (제작 재료 + 강화비, 실패 포함)
 const grantDoc = (uid) => '__rpggrant:' + uid;
+// 카페 「몬스터」로 줄어든 최대 체력 되돌리기 (한 번): 접속할 때 그때까지 마신 캔 수를 빼고, 줄어든 값이 저장되면 끝. 이후에 마신 것은 다시 줄어든다
+const lowName = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
+const MONFIX = new Set(['mcmh']);
+const monFixFor = (a, s) => !!s && (MONFIX.has(lowName(a && a.nick)) || MONFIX.has(lowName(s.name)));
 const MAPS = /^[a-z][a-z0-9]{1,11}$/; // 맵 이름 (shaft1 처럼 숫자도 됨)
 // 탄광 제 1갱도 바위: 누가 깼는지 모두 함께 본다 (바위 번호 → 다시 생기는 시각). 속에 든 광석은 서버가 정한다.
 const ROCKS = new Map();
@@ -240,7 +244,13 @@ function http(app, { store, auth, accounts }) {
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
     const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
-    return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save: d ? d.save : null, t: d ? d.t : 0, now: Date.now() } };
+    let save = d ? d.save : null;
+    if (monFixFor(a, save) && +save.monN > 0) {
+      let n0 = 0;
+      await store.txn([grantDoc(uid)], (m) => { const g = m[grantDoc(uid)] || { id: grantDoc(uid), done: [] }; if (!g.monFix) g.monFix = { n: +save.monN, ok: 0 }; if (!g.monFix.ok) n0 = g.monFix.n; m[grantDoc(uid)] = g; });
+      if (n0) save = { ...save, monN: Math.max(0, +save.monN - n0) };
+    }
+    return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save, t: d ? d.t : 0, now: Date.now() } };
   }));
   app.post('/api/rpg/save', wrap(async (req, uid) => {
     const save = req.body && req.body.save;
@@ -256,7 +266,8 @@ function http(app, { store, auth, accounts }) {
       if (!AWK_OPEN) delete save.awk; // 스킬 각성: 아직 관리자만
       else if (save.awk && typeof save.awk === 'object') { for (const k of Object.keys(save.awk)) if (save.awk[k] !== 1) delete save.awk[k]; } // 2 = 관리자 시험용
     }
-    if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
+    const acc = await accounts.get(uid);
+    if (!acc) return { status: 401, body: { error: 'unauthorized' } };
     const id = docId(uid), t = Date.now();
     // 다른 기기가 더 최근에 저장했으면 거절한다 (예전 데이터가 새 데이터를 덮어쓰지 않게)
     const base = req.body && Number.isFinite(req.body.base) ? req.body.base : null;
@@ -269,6 +280,7 @@ function http(app, { store, auth, accounts }) {
       m[id] = { id, uid, save, t, sid };
     });
     if (conflict) return { status: 409, body: { error: 'conflict' } };
+    if (monFixFor(acc, save)) await store.txn([grantDoc(uid)], (m) => { const g = m[grantDoc(uid)], f = g && g.monFix; if (f && !f.ok && (+save.monN || 0) < f.n) { f.ok = 1; m[grantDoc(uid)] = g; } });
     if (alerts.length) alertAdd(alerts).catch(() => {});
     return { body: { ok: true, t } };
   }));
