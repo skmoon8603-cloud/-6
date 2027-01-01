@@ -114,7 +114,7 @@ GRANTS.push({ id: 'hkey-set3-1222', uidSet: KEY_GOT, setMats: { hkey: 3 } });
 GRANTS.push({ id: 'gone-sorry-1222', uidSet: KEY_WAIT, unless: 'gone-sorry-1221', mats: { hkey: 5 } }); // 사과 문구는 게임 화면이 이 id 를 보고 띄운다
 GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imphorn: 250, fdfeather: 60, fheart: 3, dheart: 12 } }); // 「빛갚으리오주원」 9단계 무기 +11 환불 (제작 재료 + 강화비, 실패 포함)
 // 거래·경매 금지: 퀘스트·열쇠 물건과 관리자만 줄 수 있는 물건 (게임 index.html 의 NOTR 과 같게)
-const NOTR_M = new Set(['ytalis', 'skykey', 'hkey', 'conch', 'dhorn']), NOTR_I = new Set(['catsword', 'dalkong', 'baton']), NOTR_C = new Set(['grannyt', 'xp2', 'gold2']);
+const NOTR_M = new Set(['ytalis', 'skykey', 'hkey', 'conch', 'dhorn']), NOTR_I = new Set(['catsword', 'dalkong', 'baton']), NOTR_C = new Set(['grannyt', 'xp2', 'gold2', 'skreset']);
 const grantDoc = (uid) => '__rpggrant:' + uid;
 // 카페 「몬스터」로 줄어든 최대 체력 되돌리기 (한 번): 접속할 때 그때까지 마신 캔 수를 빼고, 줄어든 값이 저장되면 끝. 이후에 마신 것은 다시 줄어든다
 const lowName = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
@@ -244,7 +244,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, gemAdd: g.gemAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     let save = d ? d.save : null;
     if (monFixFor(a, save) && +save.monN > 0) {
@@ -260,7 +260,7 @@ function http(app, { store, auth, accounts }) {
     if (JSON.stringify(save).length > MAX_SAVE) return { status: 413, body: { error: 'too_big' } };
     if (uid !== ADMIN_ID) { // 조작 방지: 말이 안 되는 값은 정상 범위로 되돌린다
       const fix = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
-      save.lv = fix(save.lv, 1, 460, 1); save.gold = fix(save.gold, 0, 1e11, 0);
+      save.lv = fix(save.lv, 1, 460, 1); save.gold = fix(save.gold, 0, 1e11, 0); if (save.gem != null) save.gem = fix(save.gem, 0, 1e6, 0); // gem: 보석
       if (save.bank && typeof save.bank === 'object') save.bank.dep = fix(save.bank.dep, 0, 1e10, 0);
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
@@ -427,6 +427,7 @@ function http(app, { store, auth, accounts }) {
     if (A && gain < 0 && al.g > 0) A.g = Math.max(0, A.g + Math.min(0, w1 - w0 - al.g)); else if (A && w1 > w0) A.g = Math.max(0, A.g - (w1 - w0));
     const l0 = +old.lv || 1, l1 = +save.lv || 1;
     if (!al.lv && l1 - l0 > 30) add('lv', `⭐ 레벨 급증 Lv${l0} → Lv${l1}`);
+    const m0 = +old.gem || 0, m1 = +save.gem || 0; if (m1 - m0 > 100 + (al.gem || 0)) add('gem', `보석 급증 ${m0} → ${m1}개`); if (A && A.gem && m1 > m0) A.gem = Math.max(0, A.gem - (m1 - m0)); // 하루에 모을 수 있는 보석은 25개
     const p0 = petN(old), p1 = petN(save); if (p1 - p0 > 1) add('pet', `🐾 보스 펫 급증 ${p0} → ${p1}마리`);
   }
   async function alertAdd(list) {
@@ -588,6 +589,7 @@ function http(app, { store, auth, accounts }) {
     const g = { id };
     const lv = Math.round(+b.setLv || 0); if (lv >= 1 && lv <= 460) { g.setLv = lv; g.recalc = true; }
     const gold = Math.round(+b.goldAdd || 0); if (gold > 0) g.goldAdd = Math.min(gold, 1e10);
+    const gem = Math.round(+b.gemAdd || 0); if (gem > 0) g.gemAdd = Math.min(gem, 100000); // 보석
     if (typeof b.item === 'string' && /^[a-z0-9_{}]{1,30}$/.test(b.item)) g.item = b.item;
     if (Array.isArray(b.items)) { const L = b.items.filter((x) => typeof x === 'string' && /^[a-z0-9_{}]{1,30}$/.test(x)).slice(0, 20); if (L.length) g.items = L; }
     if (Array.isArray(b.veh)) { const L = b.veh.filter((x) => typeof x === 'string' && /^[a-z0-9]{1,20}$/.test(x)).slice(0, 10); if (L.length) g.veh = L; }
@@ -596,7 +598,7 @@ function http(app, { store, auth, accounts }) {
     if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
     return g;
   };
-  const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
+  const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.gemAdd) A.gem = (A.gem || 0) + g.gemAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
   // ===== 보상 코드: 관리자가 만들고, 계정마다 코드 하나에 한 번만 받는다 =====
   const CODES = '__rpgcodes';
   const codeKey = (v) => String(v || '').normalize('NFC').replace(/\s/g, '').toUpperCase();
