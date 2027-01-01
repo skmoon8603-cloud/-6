@@ -116,6 +116,19 @@ GRANTS.push({ id: 'gone11-ojw-1222', uidSet: OJW, goldAdd: 6086395, mats: { imph
 // 거래·경매 금지: 퀘스트·열쇠 물건과 관리자만 줄 수 있는 물건 (게임 index.html 의 NOTR 과 같게)
 const NOTR_M = new Set(['ytalis', 'skykey', 'hkey', 'conch', 'dhorn']), NOTR_I = new Set(['catsword', 'dalkong', 'baton']), NOTR_C = new Set(['grannyt', 'xp2', 'gold2', 'skreset']);
 const grantDoc = (uid) => '__rpggrant:' + uid;
+// ===== 보석: 개수는 서버에만 있다 (저장 데이터에 적힌 보석은 무시한다) =====
+// 문서 { id, n: 지금 개수, x: 보석 상점에서만 나오는 물건을 몇 개까지 받아도 되는지, day, att, dq, h: 최근 기록 }
+const gemDoc = (uid) => '__gem:' + uid;
+const GEM_OPEN = false; // 출석·일일 의뢰로 보석 얻기 (게임의 GEMOPEN 과 같이 바꾼다)
+const GEM_EARN = { att: [10, 1], dq: [5, 3] }; // 종류: [보석, 하루에 몇 번]
+const GEM_SHOP = { 'xp2:1': 3, 'xp2:10': 25, 'gold2:1': 3, 'gold2:10': 25, 'statreset:1': 30, 'skreset:1': 50, 'jobticket:1': 100, 'protect:1': 10 }; // 게임의 GEMSHOP 과 같게
+const GEM_ONLY = ['xp2', 'gold2', 'skreset']; // 보석 상점과 관리자 지급으로만 나오는 물건
+const gemFresh = (d, uid) => { d = d || { id: gemDoc(uid), n: 0 }; d.n = Math.max(0, Math.floor(+d.n || 0)); d.x = d.x || {}; d.h = d.h || []; return d; };
+const gemLog = (d, n, why) => { d.h = d.h.concat([{ t: Date.now(), n, why }]).slice(-50); };
+// ===== 레벨업 속도 검사: 1레벨에 걸리는 분 (게임의 lvMin 과 같게) =====
+const lvMin = (lv) => (lv <= 24 ? 3 : lv >= 400 ? 30 : 3 + 27 * (lv - 24) / 376);
+const LVSUM = [0]; for (let l = 1; l <= 461; l++) LVSUM[l] = LVSUM[l - 1] + (l - 1 >= 24 ? lvMin(l - 1) : 0); // Lv24부터 그 레벨까지 정상으로 걸리는 분
+const lvWork = (s) => { const lv = Math.max(1, Math.min(460, Math.floor(+s.lv || 1))); return LVSUM[lv] + (lv >= 24 && lv < 460 ? lvMin(lv) * Math.max(0, Math.min(1, (+s.exp || 0) / (30 * Math.pow(lv, 1.6)))) : 0); };
 // 카페 「몬스터」로 줄어든 최대 체력 되돌리기 (한 번): 접속할 때 그때까지 마신 캔 수를 빼고, 줄어든 값이 저장되면 끝. 이후에 마신 것은 다시 줄어든다
 const lowName = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
 const MONFIX = new Set(['mcmh']);
@@ -244,7 +257,7 @@ function http(app, { store, auth, accounts }) {
     const d = await store.get(docId(uid));
     const got = (await store.get(grantDoc(uid))) || { done: [] };
     const created = Number((await store.get(uid).catch(() => null) || {}).created) || 0;
-    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, gemAdd: g.gemAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
+    const grants = GRANTS.filter((g) => ((g.admin && uid === ADMIN_ID) || (g.nick && g.nick === a.nick) || (g.nickHas && String(a.nick || '').includes(g.nickHas) && created && created < (g.madeBefore || 0)) || (g.name && d && d.save && d.save.name === g.name) || (g.uidSet && g.uidSet.has(uid)) || (g.lack && lackKey(g, d && d.save, created)) || (g.wjh && uid !== ADMIN_ID && hasWjh(d && d.save, got.done))) && !got.done.includes(g.id) && !(g.unless && got.done.includes(g.unless)) && (!g.requires || got.done.includes(g.requires))).map((g) => ({ id: g.id, lv: g.lv, title: g.title, setLv: g.setLv, lvAdd: g.lvAdd, sp: g.sp, ap: g.ap, spDown: g.spDown, apDown: g.apDown, goldMul: g.goldMul, goldAdd: g.goldAdd, setGold: g.setGold, setDep: g.setDep, aqClear: g.aqClear, lockTitle: g.lockTitle, setMats: g.setMats, item: g.item, setCls: g.setCls, setJob: g.setJob, recalc: g.recalc, cons: g.cons, mats: g.mats, clearDebt: g.clearDebt, pet: g.pet, petTake: g.petTake, house: g.house }));
     for (const g of (got.gifts || [])) if (!got.done.includes(g.id)) grants.push(g); // 관리자 탭에서 보낸 지급
     let save = d ? d.save : null;
     if (monFixFor(a, save) && +save.monN > 0) {
@@ -252,7 +265,7 @@ function http(app, { store, auth, accounts }) {
       await store.txn([grantDoc(uid)], (m) => { const g = m[grantDoc(uid)] || { id: grantDoc(uid), done: [] }; if (!g.monFix) g.monFix = { n: +save.monN, ok: 0 }; if (!g.monFix.ok) n0 = g.monFix.n; m[grantDoc(uid)] = g; });
       if (n0) save = { ...save, monN: Math.max(0, +save.monN - n0) };
     }
-    return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save, t: d ? d.t : 0, now: Date.now() } };
+    return { body: { id: uid, admin: uid === ADMIN_ID, admin2: uid !== ADMIN_ID && isAdm(uid), grants, nick: a.nick, save, gem: gemFresh(await store.get(gemDoc(uid)), uid).n, t: d ? d.t : 0, now: Date.now() } };
   }));
   app.post('/api/rpg/save', wrap(async (req, uid) => {
     const save = req.body && req.body.save;
@@ -260,7 +273,7 @@ function http(app, { store, auth, accounts }) {
     if (JSON.stringify(save).length > MAX_SAVE) return { status: 413, body: { error: 'too_big' } };
     if (uid !== ADMIN_ID) { // 조작 방지: 말이 안 되는 값은 정상 범위로 되돌린다
       const fix = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
-      save.lv = fix(save.lv, 1, 460, 1); save.gold = fix(save.gold, 0, 1e11, 0); if (save.gem != null) save.gem = fix(save.gem, 0, 1e6, 0); // gem: 보석
+      save.lv = fix(save.lv, 1, 460, 1); save.gold = fix(save.gold, 0, 1e11, 0); delete save.gem; // 보석은 gemDoc 에만
       if (save.bank && typeof save.bank === 'object') save.bank.dep = fix(save.bank.dep, 0, 1e10, 0);
       if (save.eq && typeof save.eq === 'object') for (const k of Object.keys(save.eq)) { const e = save.eq[k]; if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0); }
       if (Array.isArray(save.bag)) for (const e of save.bag) if (e && typeof e === 'object') e.plus = fix(e.plus, 0, 20, 0);
@@ -275,14 +288,16 @@ function http(app, { store, auth, accounts }) {
     const base = req.body && Number.isFinite(req.body.base) ? req.body.base : null;
     const sid = req.body && typeof req.body.sid === 'string' ? req.body.sid.slice(0, 24) : ''; // 같은 창이 보낸 저장끼리는 충돌로 보지 않는다
     let conflict = false;
-    const alerts = [];
+    const alerts = []; let only = null;
     await store.txn([id], (m) => {
       const cur = m[id]; if (base != null && cur && cur.t && cur.t !== base && !(sid && cur.sid === sid)) { conflict = true; return; }
       if (uid !== ADMIN_ID && cur && cur.save && typeof cur.save === 'object') audit(uid, cur.save, save, alerts);
-      m[id] = { id, uid, save, t, sid };
+      const lw = isAdm(uid) || !cur || !cur.save ? null : lvRate(uid, cur, save, t, alerts); only = isAdm(uid) || !cur || !cur.save ? null : gemOnlyUp(cur.save, save);
+      m[id] = { id, uid, save, t, sid }; if (lw) m[id].lw = lw;
     });
     if (conflict) return { status: 409, body: { error: 'conflict' } };
     if (monFixFor(acc, save)) await store.txn([grantDoc(uid)], (m) => { const g = m[grantDoc(uid)], f = g && g.monFix; if (f && !f.ok && (+save.monN || 0) < f.n) { f.ok = 1; m[grantDoc(uid)] = g; } });
+    if (only) await gemOnlyCheck(uid, cleanName(save.name) || '?', only, alerts).catch(() => {});
     if (alerts.length) alertAdd(alerts).catch(() => {});
     return { body: { ok: true, t } };
   }));
@@ -427,9 +442,52 @@ function http(app, { store, auth, accounts }) {
     if (A && gain < 0 && al.g > 0) A.g = Math.max(0, A.g + Math.min(0, w1 - w0 - al.g)); else if (A && w1 > w0) A.g = Math.max(0, A.g - (w1 - w0));
     const l0 = +old.lv || 1, l1 = +save.lv || 1;
     if (!al.lv && l1 - l0 > 30) add('lv', `⭐ 레벨 급증 Lv${l0} → Lv${l1}`);
-    const m0 = +old.gem || 0, m1 = +save.gem || 0; if (m1 - m0 > 100 + (al.gem || 0)) add('gem', `보석 급증 ${m0} → ${m1}개`); if (A && A.gem && m1 > m0) A.gem = Math.max(0, A.gem - (m1 - m0)); // 하루에 모을 수 있는 보석은 25개
     const p0 = petN(old), p1 = petN(save); if (p1 - p0 > 1) add('pet', `🐾 보스 펫 급증 ${p0} → ${p1}마리`);
   }
+  // 레벨업 속도: 1시간 창마다 「정상으로 몇 분 걸릴 만큼 올랐는지」와 실제로 지난 시간을 견준다. 지금은 알림만 띄우고 되돌리지 않는다
+  function lvRate(uid, cur, save, t, out) {
+    const v0 = lvWork(cur.save), v1 = lvWork(save); let w = cur.lw;
+    if (!w || !(t - w.t < 3600e3) || v1 < w.v) w = { t: Math.max(+cur.t || t, t - 3600e3), v: v0, lv: +cur.save.lv || 1 };
+    const real = Math.max(0, t - w.t) / 60000, got = v1 - w.v, lv = +save.lv || 1, A = GALLOW.get(uid);
+    if (A && A.lv && t - A.t < 86400e3) return { t, v: v1, lv };
+    if (got > real * 4 + lvMin(lv) * 6 + 10) { // 정상의 4배 + 퀘스트 6개 몫까지는 봐준다
+      const key = uid + ':lvr', l = alertLast.get(key) || 0;
+      if (t - l > 10 * 60e3) { alertLast.set(key, t); out.push({ u: uid, n: cleanName(save.name) || '?', k: 'lv', msg: `⭐ 레벨이 너무 빨리 오름: ${Math.max(1, Math.round(real))}분 만에 Lv${w.lv} → Lv${lv} (정상이면 약 ${Math.round(got).toLocaleString()}분)`, t }); }
+      return { t, v: v1, lv };
+    }
+    return w;
+  }
+  // 보석 상점에서만 나오는 물건이 늘었는데 사거나 받은 기록이 없으면 알린다
+  const gemOnlyUp = (a, b) => { const o = {}; let n = 0; for (const k of GEM_ONLY) { const up = Math.floor(+(b.pots && b.pots[k]) || 0) - Math.floor(+(a.pots && a.pots[k]) || 0); if (up > 0) { o[k] = up; n++; } } return n ? o : null; };
+  async function gemOnlyCheck(uid, nm, up, out) {
+    const gd = gemDoc(uid); let bad = [];
+    await store.txn([gd], (m) => { bad = []; const d = gemFresh(m[gd], uid); for (const k in up) { const ok = Math.max(0, +d.x[k] || 0); if (up[k] > ok) bad.push(`${{ xp2: '경험치 2배권', gold2: '골드 2배권', skreset: '스킬 초기화권' }[k]} ${up[k] - ok}개`); d.x[k] = Math.max(0, ok - up[k]); } m[gd] = d; });
+    if (bad.length) out.push({ u: uid, n: nm, k: 'gem', msg: `보석 상점 물건이 산 기록 없이 늘어남: ${bad.join(', ')}`, t: Date.now() });
+  }
+  // 지급에 보석이나 보석 상점 물건이 있으면 서버 쪽 기록에 더한다
+  const gemCredit = (uid, g, why) => { const C = g.cons || {}; if (!(g.gemAdd > 0) && !GEM_ONLY.some((k) => C[k] > 0)) return null; return (m) => { const gd = gemDoc(uid), d = gemFresh(m[gd], uid); if (g.gemAdd > 0) { d.n = Math.min(1e7, d.n + g.gemAdd); gemLog(d, g.gemAdd, why); } for (const k of GEM_ONLY) if (C[k] > 0) d.x[k] = (d.x[k] || 0) + C[k]; m[gd] = d; }; };
+  app.get('/api/rpg/gem', wrap(async (_req, uid) => ({ body: { n: gemFresh(await store.get(gemDoc(uid)), uid).n } })));
+  app.post('/api/rpg/gem/buy', wrap(async (req, uid) => {
+    if (limited('gembuy:' + uid, 30, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
+    const key = String((req.body && req.body.k) || ''), price = Object.prototype.hasOwnProperty.call(GEM_SHOP, key) ? GEM_SHOP[key] : 0;
+    if (!price) return { status: 400, body: { error: 'bad_item' } };
+    if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
+    const [k, n] = key.split(':'), gd = gemDoc(uid), rd = grantDoc(uid); let left = -1, g = null;
+    await store.txn([gd, rd], (m) => {
+      left = -1; g = null; const d = gemFresh(m[gd], uid); if (d.n < price) return;
+      d.n -= price; left = d.n; gemLog(d, -price, key); if (GEM_ONLY.includes(k)) d.x[k] = (d.x[k] || 0) + +n; m[gd] = d;
+      g = { id: 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cons: { [k]: +n }, buy: 1 }; // 받다가 끊겨도 다음 접속 때 다시 온다
+      const x = m[rd] || { id: rd, done: [] }; x.gifts = (x.gifts || []).concat([g]).slice(-60); m[rd] = x;
+    });
+    return left < 0 ? { status: 400, body: { error: 'poor' } } : { body: { ok: true, n: left, g } };
+  }));
+  app.post('/api/rpg/gem/earn', wrap(async (req, uid) => {
+    const k = String((req.body && req.body.k) || ''), E = Object.prototype.hasOwnProperty.call(GEM_EARN, k) ? GEM_EARN[k] : null;
+    if (!GEM_OPEN || !E) return { status: 400, body: { error: 'closed' } };
+    const gd = gemDoc(uid), day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); let n = 0, got = 0;
+    await store.txn([gd], (m) => { got = 0; const d = gemFresh(m[gd], uid); if (d.day !== day) { d.day = day; d.att = 0; d.dq = 0; } if ((d[k] || 0) < E[1]) { d[k] = (d[k] || 0) + 1; d.n += E[0]; got = E[0]; gemLog(d, got, k); } n = d.n; m[gd] = d; });
+    return { body: { ok: true, n, got } };
+  }));
   async function alertAdd(list) {
     await store.txn([ALD], (m) => { const d = m[ALD] || { id: ALD, list: [] }; d.list = (d.list || []).concat(list).slice(-200); m[ALD] = d; });
     if (ALERT.fn) for (const a of list) ALERT.fn(a);
@@ -555,7 +613,7 @@ function http(app, { store, auth, accounts }) {
   app.get('/api/rpg/guildrank', wrap(async () => ({ body: { top: gTop(gFresh(await store.get(GD))) } })));
 
   // 본인 계정 삭제 (게임 안: 로그인된 상태 + 비밀번호 / 웹: 아이디 + 비밀번호)
-  const wipe = async (id) => { try { await store.remove(docId(id)); await store.remove('__hor:' + id); } catch (e) { console.error('[rpg] 저장 삭제 실패', e.message); } }; // 공포게임 저장도 같이 지운다
+  const wipe = async (id) => { try { await store.remove(docId(id)); await store.remove(gemDoc(id)); await store.remove('__hor:' + id); } catch (e) { console.error('[rpg] 저장 삭제 실패', e.message); } }; // 공포게임 저장도 같이 지운다
   app.post('/api/rpg/deleteme', wrap(async (req, uid) => {
     const r = await accounts.selfDelete(uid, req.body && req.body.pw, true);
     if (r.error) return { status: 400, body: r };
@@ -598,7 +656,7 @@ function http(app, { store, auth, accounts }) {
     if (b.pet && typeof b.pet === 'object' && /^[a-z0-9]{1,20}$/.test(String(b.pet.t))) g.pet = { t: String(b.pet.t), lv: Math.max(0, Math.min(20, Math.round(+b.pet.lv || 0))), f: 1 }; // 보스 펫 (lv 0 = 알)
     return g;
   };
-  const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.gemAdd) A.gem = (A.gem || 0) + g.gemAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
+  const allowGift = (to, g) => { const A = GALLOW.get(to) || { g: 0, lv: 0, t: 0 }; if (g.goldAdd) A.g += g.goldAdd; if (g.setLv) A.lv = 260; A.t = Date.now(); GALLOW.set(to, A); };
   // ===== 보상 코드: 관리자가 만들고, 계정마다 코드 하나에 한 번만 받는다 =====
   const CODES = '__rpgcodes';
   const codeKey = (v) => String(v || '').normalize('NFC').replace(/\s/g, '').toUpperCase();
@@ -609,7 +667,7 @@ function http(app, { store, auth, accounts }) {
     if (!/^[\p{L}\p{N}]{2,20}$/u.test(c)) return { status: 404, body: { error: 'none' } };
     if (!(await accounts.get(uid))) return { status: 401, body: { error: 'unauthorized' } };
     let err = '', g = null;
-    await store.txn([CODES, gd], (m) => {
+    await store.txn([CODES, gd, gemDoc(uid)], (m) => {
       err = ''; g = null;
       const d = m[CODES], k = codeGet(d, c);
       if (!k) { err = 'none'; return; }
@@ -619,6 +677,7 @@ function http(app, { store, auth, accounts }) {
       k.users = (k.users || []).concat([uid]); m[CODES] = d;
       g = Object.assign(JSON.parse(JSON.stringify(k.g)), { id: 'gift-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
       const x = m[gd] || { id: gd, done: [] }; x.gifts = (x.gifts || []).concat([g]).slice(-30); m[gd] = x;
+      const f = gemCredit(uid, g, '코드 ' + c); if (f) f(m);
     });
     if (err) return { status: 400, body: { error: err } };
     allowGift(uid, g);
@@ -662,7 +721,8 @@ function http(app, { store, auth, accounts }) {
     if (Object.keys(g).length < 2) return { status: 400, body: { error: 'empty' } };
     allowGift(to, g);
     const gd = grantDoc(to);
-    await store.txn([gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; });
+    const gf = gemCredit(to, g, '관리자 지급');
+    await store.txn(gf ? [gd, gemDoc(to)] : [gd], (mm) => { const d = mm[gd] || { id: gd, done: [] }; d.gifts = (d.gifts || []).concat([g]).slice(-30); mm[gd] = d; if (gf) gf(mm); });
     const live = GIFT.fn ? GIFT.fn(to, g) : 0;
     return { body: { ok: true, live } };
   }));
