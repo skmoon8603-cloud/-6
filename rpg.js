@@ -945,6 +945,7 @@ function http(app, { store, auth, accounts }) {
     });
     return { body: { ok: true } };
   }));
+  const aucBan = (it) => !!it && (it.k === 'm' && NOTR_M.has(it.id) || it.k === 'p' && NOTR_C.has(it.id) || it.k === 'g' && NOTR_I.has(it.id)); // 거래·경매 금지 물건
   const aucLoad = async () => { const d = await store.get(AUC); return d && Array.isArray(d.list) ? d.list : []; };
   app.get('/api/rpg/auc', wrap(async () => ({ body: { now: Date.now(), list: await aucLoad() } })));
   // 경매는 80레벨부터 (올리기 · 입찰). 저장된 레벨로 확인한다
@@ -954,7 +955,7 @@ function http(app, { store, auth, accounts }) {
     const b = req.body || {}; const it = aucItem(b.it); const dur = Math.round(+b.dur || 0); const start = Math.round(num(b.start, 1, 1e10));
     if (!it || !AUC_DUR.includes(dur) || !(start >= 1)) return { status: 400, body: { error: 'bad' } };
     if (limited('al:' + uid, 15, 60000)) return { status: 429, body: { error: 'too_many_requests' } };
-    if (it.k === 'm' && NOTR_M.has(it.id) || it.k === 'p' && NOTR_C.has(it.id) || it.k === 'g' && NOTR_I.has(it.id)) return { status: 409, body: { error: 'ban' } };
+    if (aucBan(it)) return { status: 409, body: { error: 'ban' } };
     let err = '', row = null;
     await store.txn([AUC], (m) => {
       const d = m[AUC] || { id: AUC, list: [], seq: 0 };
@@ -978,6 +979,7 @@ function http(app, { store, auth, accounts }) {
       const d = m[AUC]; const r = d && d.list.find((x) => x.id === id);
       if (!r || r.end <= Date.now()) { err = 'gone'; return; }
       if (r.s === uid) { err = 'self'; return; }
+      if (aucBan(r.it)) { err = 'ban'; return; }
       if (RPGX.sameDev && RPGX.sameDev(uid, r.s)) { err = 'alt'; return; }
       if (r.b === uid) { err = 'top'; return; }
       const need = r.bid ? Math.ceil(r.bid * 1.05) : r.start;
@@ -1027,6 +1029,16 @@ function http(app, { store, auth, accounts }) {
     }
     if (ALERT.add) await ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: ('🗝 경매 열쇠 정리: ' + cut.length + '건 · ' + cut.reduce((a, r) => a + (r.it.n || 0), 0) + '개 없앰' + (cut.length ? ' (' + cut.map((r) => r.sn + ' ' + r.it.n).join(', ') + ')' : '')).slice(0, 600), t: Date.now() }]);
   } catch (e) { console.error('auchkey', e); } }, 7000);
+  // 켜질 때마다: 금지되기 전에 경매에 올라온 거래 금지 물건을 내린다 (물건은 판 사람에게, 입찰금은 입찰한 사람에게 돌려준다)
+  setTimeout(async () => { try {
+    let cut = [];
+    await store.txn([AUC], (m) => { cut = []; const d = m[AUC], L = d && Array.isArray(d.list) ? d.list : []; cut = L.filter((x) => x && aucBan(x.it)); if (cut.length) { d.list = L.filter((x) => !(x && aucBan(x.it))); m[AUC] = d; } });
+    for (const r of cut) {
+      if (r.b) await sendGift(r.b, { auc: { gold: r.bid, msg: '거래할 수 없는 물건이라 경매가 취소돼서 입찰금을 모두 돌려받았어요' } });
+      await sendGift(r.s, { auc: { it: r.it, msg: '거래할 수 없는 물건이라 경매가 취소돼서 물건을 돌려받았어요' } });
+    }
+    if (cut.length && ALERT.add) await ALERT.add([{ u: '', n: '시스템', k: 'gone', msg: ('경매 금지 물건 내림: ' + cut.length + '건 (' + cut.map((r) => r.sn + ' ' + r.it.id + ' ' + r.it.n).join(', ') + ')').slice(0, 600), t: Date.now() }]);
+  } catch (e) { console.error('aucban', e); } }, 6000);
   // 한 번만 (12/22): 「무아지경」 골드 1억 회수 (지갑에서 먼저, 모자라면 은행 예금에서)
   setTimeout(async () => { try {
     const F = '__mua1222'; if (await store.get(F).catch(() => null)) return;
