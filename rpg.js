@@ -97,12 +97,16 @@ for (const [k, nick, name] of [['songdoha', '섹시한 송도하', '섹시한 �
 // 열쇠·부적을 안 가진 사람에게 1개씩 (2026-12-30 이전에 만든 계정, 한 번). 부적은 모두, 하늘의 열쇠·고동은 전에 얻었던 사람만
 const KEYB4 = Date.parse('2026-12-30T16:00:00+09:00');
 const lackKey = (g, s, created) => {
-  if (!s || created >= KEYB4) return false;
+  if (!s || created >= (g.lackB4 || KEYB4) || created < (g.lackFrom || 0)) return false;
   const k = g.lack, has = (o) => !!(o && +o[k] > 0);
   if (has(s.mats) || has(s.chest && s.chest.m)) return false;
   return k === 'ytalis' || (k === 'skykey' && !!(s.mq && s.mq.s === 'done')) || (k === 'conch' && !!(s.flags && s.flags.conch));
 };
 for (const k of ['ytalis', 'skykey', 'conch']) GRANTS.push({ id: 'key-' + k + '-1230', lack: k, mats: { [k]: 1 } });
+// 상점·경매에 부적을 팔아 버린 사람에게 다시 1개 (한 번). 앞 지급을 이미 받은 사람 / 그 뒤에 만든 계정
+const KEYB5 = Date.parse('2027-01-02T12:00:00+09:00');
+GRANTS.push({ id: 'key-ytalis-0102', lack: 'ytalis', requires: 'key-ytalis-1230', mats: { ytalis: 1 } });
+GRANTS.push({ id: 'key-ytalis-0102n', lack: 'ytalis', lackFrom: KEYB4, lackB4: KEYB5, mats: { ytalis: 1 } });
 GRANTS.push({ id: 'cls-admin-spirit-1117', admin: true, setCls: 'spirit' }); // 관리자 직업 → 정령술사
 GRANTS.push({ id: 'cls-admin-spirit-1118', admin: true, setCls: 'spirit' }); // (다시) 예전 화면이 받기만 하고 적용을 못 해서 한 번 더
 GRANTS.push({ id: 'gold-admin-1117', admin: true, goldAdd: 200000000 }); // 관리자 +2억 골드
